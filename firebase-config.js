@@ -1,9 +1,9 @@
-// הגדרות Firebase לפרויקט betzalel-gzarot (מפתח Web ציבורי – האבטחה ב-firestore.rules)
+// פרויקט Firebase משותף עם "סטטוס דירות" (status-dirot) – כניסה אחת ונתונים משותפים
 export const firebaseConfig = {
-  apiKey: "AIzaSyBc_cv83yYNP3rStn0-IouZjtr-XonKPxc",
-  authDomain: "betzalel-gzarot.firebaseapp.com",
-  projectId: "betzalel-gzarot",
-  storageBucket: "betzalel-gzarot.firebasestorage.app",
-  messagingSenderId: "126285430557",
-  appId: "1:126285430557:web:14d098f90d524a2c156bf4"
+  apiKey: "AIzaSyBPhgqkq7bMC7Gb6O7oJRl77Q0Wb5oeSF0",
+  authDomain: "status-dirot.firebaseapp.com",
+  projectId: "status-dirot",
+  storageBucket: "status-dirot.firebasestorage.app",
+  messagingSenderId: "789051480366",
+  appId: "1:789051480366:web:9615fc87a22d7fc53102bf"
 };

@@ -1,28 +1,29 @@
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    function signedIn() { return request.auth != null && request.auth.token.email != null; }
-    function me() { return get(/databases/$(database)/documents/roster/$(request.auth.token.email.lower())).data; }
-    function assigned() { return signedIn() && exists(/databases/$(database)/documents/roster/$(request.auth.token.email.lower())); }
-    function isMgr() { return assigned() && me().role == 'mgr'; }
-    function inScope(key) { return assigned() && (me().role == 'mgr' || key in me().keys); }
+    // ===== גזרות בצלאל (gz_) — להדביק בתוך: match /databases/{database}/documents { ... } בפרויקט status-dirot =====
+    // לא למחוק את הכללים הקיימים של סטטוס דירות ולו"ז — רק להוסיף את הבלוק הזה לפני הסוגר האחרון של documents.
+    function gzSigned() { return request.auth != null && request.auth.token.email != null && request.auth.token.email_verified == true; }
+    function gzEmail() { return request.auth.token.email.lower(); }
+    function gzSuper() { return gzSigned() && gzEmail() in ['idanamos@gmail.com']; }
+    function gzPath() { return /databases/$(database)/documents/gz_roster/$(gzEmail()); }
+    function gzAssigned() { return gzSigned() && exists(gzPath()); }
+    function gzMgr() { return gzSuper() || (gzAssigned() && get(gzPath()).data.role == 'mgr'); }
+    function gzIn(key) { return gzMgr() || (gzAssigned() && key in get(gzPath()).data.keys); }
 
-    // שיוך משתמשים לתפקידים – כל משתמש מחובר קורא (לשמות), רק מנהל כותב
-    match /roster/{email} {
-      allow read: if signedIn();
-      allow write: if isMgr();
+    match /gz_roster/{email} {
+      allow read: if gzSigned();
+      allow write: if gzMgr();
     }
-
-    // משימות – כל אחד רק בגזרה שלו; מנהלים בכל מקום
-    match /tasks/{id} {
-      allow read: if inScope(resource.data.key);
-      allow create: if inScope(request.resource.data.key)
-                    && request.resource.data.key == request.resource.data.bld + '|' + request.resource.data.zone
-                    && (isMgr() || request.resource.data.focus == false);
-      allow update: if inScope(resource.data.key) && inScope(request.resource.data.key)
-                    && request.resource.data.key == request.resource.data.bld + '|' + request.resource.data.zone
-                    && (isMgr() || request.resource.data.focus == resource.data.focus);
-      allow delete: if inScope(resource.data.key);
+    match /gz_meta/{id} {
+      allow read: if gzSuper() || gzAssigned();
+      allow write: if gzMgr();
     }
-  }
-}
+    match /gz_tasks/{id} {
+      allow read: if gzIn(resource.data.key);
+      allow create: if gzIn(request.resource.data.key)
+                    && request.resource.data.key == request.resource.data.bld + '|' + request.resource.data.zone
+                    && (gzMgr() || request.resource.data.focus == false);
+      allow update: if gzIn(resource.data.key) && gzIn(request.resource.data.key)
+                    && request.resource.data.key == request.resource.data.bld + '|' + request.resource.data.zone
+                    && (gzMgr() || request.resource.data.focus == resource.data.focus);
+      allow delete: if gzIn(resource.data.key);
+    }
+    // ===== סוף גזרות בצלאל =====

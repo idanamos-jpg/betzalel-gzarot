@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, deleteDoc, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getAuth, onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, getDocs, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
 const $ = s => document.querySelector(s);
@@ -29,7 +29,11 @@ const PROFILES = {
   asad: { name: "אסאד", title: "בצלאל 5 · בניהול אוסיד", desc: "עובד יחד עם אוסיד, בניהולו", role: "zone", keys: [K("5", "דירות"), K("5", "מרתף -1"), K("5", "מרתף -2")] }
 };
 
-/* ---------- Firebase ---------- */
+/* ---------- Firebase (פרויקט משותף עם סטטוס דירות: status-dirot) ---------- */
+const SUPER = ["idanamos@gmail.com"];
+const ST_APT = ["לא התחיל", "בביצוע", "הושלם", "לא רלוונטי"];
+const seg = s => String(s).replace(/[^A-Za-z0-9_\-]/g, c => "+" + c.charCodeAt(0).toString(16));
+const cid = (pid, tid, a) => `${pid}~${tid}~${seg(a)}`;
 const configured = !String(firebaseConfig.apiKey || "").includes("PASTE");
 let auth, db;
 if (configured) {
@@ -38,7 +42,8 @@ if (configured) {
   db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
 }
 
-let USER = null, ME = null, ROSTER = [], tasks = [], unsub = [], F = { zone: "", panel: "", view: "" };
+let USER = null, ME = null, ROSTER = [], tasks = [], unsub = [], F = { zone: "", panel: "", view: "", trade: "" };
+let LINKS = {}, PROJ = {}, CELLS = {}, PERR = {}, aptUnsub = [], MYPROJ = null, loginMsg = "";
 const isMgr = () => ME && ME.role === "mgr" && !F.view;
 const viewer = () => F.view ? ROSTER.find(r => r.id === F.view) : ME;
 const vkeys = () => (viewer() || {}).keys || [];
@@ -52,16 +57,17 @@ const toast = m => { const d = document.createElement("div"); d.textContent = m;
 /* ---------- כתיבה ---------- */
 async function put(t) {
   t.updated = today(); t.key = K(t.bld, t.zone); t.updatedBy = USER.email;
-  try { await setDoc(doc(db, "tasks", t.id), t); } catch (e) { toast("אין הרשאה או אין חיבור – " + (e.code || "")); }
+  try { await setDoc(doc(db, "gz_tasks", t.id), t); } catch (e) { toast("אין הרשאה או אין חיבור – " + (e.code || "")); }
 }
-async function del(id) { try { await deleteDoc(doc(db, "tasks", id)); } catch (e) { toast("אין הרשאה למחיקה"); } }
+async function del(id) { try { await deleteDoc(doc(db, "gz_tasks", id)); } catch (e) { toast("אין הרשאה למחיקה"); } }
 
 /* ---------- מינויים לנתונים ---------- */
 function subscribe() {
   unsub.forEach(u => u()); unsub = [];
-  unsub.push(onSnapshot(collection(db, "roster"), s => { ROSTER = s.docs.map(d => ({ id: d.id, ...d.data() })); ME = ROSTER.find(r => r.id === USER.email.toLowerCase()) || ME; render(); }, e => console.warn(e)));
+  unsub.push(onSnapshot(collection(db, "gz_roster"), s => { ROSTER = s.docs.map(d => ({ id: d.id, ...d.data() })); ME = ROSTER.find(r => r.id === USER.email.toLowerCase()) || ME; render(); }, e => console.warn(e)));
   const keys = ME.role === "mgr" ? null : ME.keys.slice(0, 30);
-  const q = keys ? query(collection(db, "tasks"), where("key", "in", keys)) : collection(db, "tasks");
+  const q = keys ? query(collection(db, "gz_tasks"), where("key", "in", keys)) : collection(db, "gz_tasks");
+  unsub.push(onSnapshot(doc(db, "gz_meta", "main"), s => { LINKS = (s.exists() && s.data().links) || {}; subApts(); render(); }, e => console.warn(e)));
   unsub.push(onSnapshot(q, s => { tasks = s.docs.map(d => ({ ...d.data(), id: d.id })); if (!$("#dlg").open) render(); }, e => { toast("שגיאת הרשאות: " + e.code); }));
 }
 
@@ -83,27 +89,36 @@ function render() {
   if (F.panel === "blocks") return vList("⛔ חסמים פתוחים – עולים לאמיל היום", mine.filter(t => t.status === "חסם"), "אין חסמים פתוחים.");
   if (F.panel === "focus") return vList("📌 משימות המוקד של אמיל", mine.filter(t => t.focus && isOpen(t)), "עוד לא נקבעו משימות מוקד.");
   if (F.panel === "admin") return vAdmin();
+  if (F.panel.startsWith("apt")) return vStatus(F.panel.slice(3));
   return isMgr() ? vMgr() : vZone(mine);
 }
 function vSetup() { $("#main").innerHTML = `<h1>נדרשת הגדרה</h1><div class="note">הקובץ firebase-config.js עדיין לא מולא. ראו "מדריך הקמה", שלב 3.</div>`; }
 function vLogin() {
-  $("#main").innerHTML = `<h1>כניסה</h1><p class="sub">אימייל וסיסמה שקיבלתם מעידן.</p>
-  <form id="lf" style="max-width:420px"><div class="fld"><label>אימייל</label><input id="lE" type="email" autocomplete="username" inputmode="email" dir="ltr" required></div>
-  <div class="fld"><label>סיסמה</label><input id="lP" type="password" autocomplete="current-password" dir="ltr" required></div>
-  <div class="act"><button class="or" type="submit">כניסה</button><button type="button" id="lReset">שכחתי סיסמה</button></div></form>
+  $("#main").innerHTML = `<h1>כניסה</h1><p class="sub">אותה כניסה כמו באפליקציית "סטטוס דירות". בלי סיסמה.</p>
+  <div style="max-width:420px"><div class="act"><button class="pri" id="lG" style="width:100%">כניסה עם Google</button></div>
+  <p class="sub" style="margin:18px 0 6px">או קישור כניסה למייל:</p>
+  <form id="lf"><div class="fld"><input id="lE" type="email" autocomplete="email" inputmode="email" dir="ltr" placeholder="name@example.com" required></div>
+  <div class="act"><button class="or" type="submit">שלחו לי קישור כניסה</button></div></form>
+  ${loginMsg ? `<div class="note">${esc(loginMsg)}</div>` : ""}</div>
   <p class="sub" style="margin-top:20px">טיפ: אחרי הכניסה – "הוסף למסך הבית" (אייפון: כפתור השיתוף ב-Safari; אנדרואיד: תפריט ⋮ ב-Chrome).</p>`;
-  $("#lf").onsubmit = async e => { e.preventDefault(); try { await signInWithEmailAndPassword(auth, $("#lE").value.trim(), $("#lP").value); } catch (err) { toast("אימייל או סיסמה שגויים"); } };
-  $("#lReset").onclick = async () => { const em = $("#lE").value.trim(); if (!em) return toast("הקלידו אימייל קודם"); try { await sendPasswordResetEmail(auth, em); toast("נשלח מייל לאיפוס סיסמה"); } catch (e) { toast("לא נשלח – בדקו את האימייל"); } };
+  $("#lG").onclick = async () => { const pr = new GoogleAuthProvider(); pr.setCustomParameters({ prompt: "select_account" });
+    try { await signInWithPopup(auth, pr); } catch (e) { if (e.code === "auth/popup-blocked" || e.code === "auth/operation-not-supported-in-this-environment") await signInWithRedirect(auth, pr); else if (e.code !== "auth/popup-closed-by-user" && e.code !== "auth/cancelled-popup-request") toast("הכניסה נכשלה (" + (e.code || "") + ")"); } };
+  $("#lf").onsubmit = async e => { e.preventDefault(); const em = $("#lE").value.trim().toLowerCase();
+    try { await sendSignInLinkToEmail(auth, em, { url: location.origin + location.pathname, handleCodeInApp: true }); try { localStorage.setItem("bstat-em", em); } catch (x) {} loginMsg = `נשלח קישור ל-${em}. פתחו את המייל באותו מכשיר ולחצו על הקישור (בדקו גם בספאם).`; render(); }
+    catch (err) { toast("השליחה נכשלה – בדקו את האימייל"); } };
 }
-function vPending() { $("#main").innerHTML = `<h1>ממתין לשיוך</h1><div class="note">נכנסתם כ-<b dir="ltr">${esc(USER.email)}</b>, אבל עדיין לא שויכתם לגזרה. בקשו מעידן לשייך את האימייל הזה במסך "משתמשים".</div><div class="act"><button id="logout2">יציאה</button></div>`; $("#logout2").onclick = () => signOut(auth); }
+function vPending() { $("#main").innerHTML = `<h1>ממתין לשיוך</h1><div class="note">נכנסתם כ-<b dir="ltr">${esc(USER.email)}</b>, אבל עדיין לא שויכתם לגזרה. בקשו מעידן לשייך את האימייל הזה במסך "משתמשים" (חייב להיות אותו אימייל שאיתו נכנסתם).</div><div class="act"><button id="logout2">יציאה</button></div>`; $("#logout2").onclick = () => signOut(auth); }
 function kpis(L) { const o = L.filter(isOpen); return `<div class="kpis"><div class="kpi"><b>${o.length}</b><span>משימות פתוחות</span></div><div class="kpi red"><b>${L.filter(t => t.status === "חסם").length}</b><span>חסמים לאמיל</span></div><div class="kpi or"><b>${o.filter(t => t.focus).length}</b><span>משימות מוקד</span></div><div class="kpi"><b>${L.filter(t => t.closedAt === today()).length}</b><span>הושלמו היום</span></div></div>`; }
 function ownerFor(b, z) { const r = ROSTER.find(r => r.role !== "mgr" && r.profile !== "asad" && (r.keys || []).includes(K(b, z))); return r ? r.name : "—"; }
+function aptRow(b) { const p = PROJ[LINKS[b]]; let t = "";
+  if (p) { let d = 0, r = 0; for (const x of p.trades || []) { const st = aptStats(p, x); d += st.done; r += st.rel; } t = r ? Math.round(d * 100 / r) + "%" : ""; }
+  return `<div class="zone aptz" data-status="${b}"><div><b>📊 סטטוס דירות</b><div class="who">לפי מקצוע · ${LINKS[b] ? "מקושר" : "לא מקושר"}</div></div><div class="n">${t}</div><div class="b"></div></div>`; }
 function vMgr() {
   const L = tasks; let h = `<h1>תמונת מצב – בצלאל 3 ו-5</h1><p class="sub">${esc(ME.desc)}</p>` + kpis(L);
   if (!L.length) h += `<div class="note">אין עדיין משימות. <button id="seed" class="or" style="margin-inline-start:8px">טען נתוני פתיחה</button></div>`;
   const bl = L.filter(t => t.status === "חסם").sort((a, b) => (a.blockedAt || "").localeCompare(b.blockedAt || ""));
   if (bl.length) h += `<h2>⛔ חסמים – לטיפול אמיל היום</h2>` + bl.map(card).join("");
-  h += `<h2>אזורים</h2><div class="board">` + BLDS.map(b => `<div class="bld"><h3>בצלאל ${b}</h3>${ZONES.map(z => { const zt = L.filter(t => t.key === K(b, z)); const o = zt.filter(isOpen).length, k = zt.filter(t => t.status === "חסם").length; const x = z === 'ספקים ולו"ז' || z === "טופס 4"; if (b === "5" && ["לובי ראשי", "פיתוח"].includes(z) && !zt.length) return "";
+  h += `<h2>אזורים</h2><div class="board">` + BLDS.map(b => `<div class="bld"><h3>בצלאל ${b}</h3>${aptRow(b)}${ZONES.map(z => { const zt = L.filter(t => t.key === K(b, z)); const o = zt.filter(isOpen).length, k = zt.filter(t => t.status === "חסם").length; const x = z === 'ספקים ולו"ז' || z === "טופס 4"; if (b === "5" && ["לובי ראשי", "פיתוח"].includes(z) && !zt.length) return "";
     return `<div class="zone ${x ? "x" : ""}" data-zone="${esc(K(b, z))}"><div><b>${esc(z)}</b><div class="who">${esc(ownerFor(b, z))}</div></div><div class="n">${o}</div><div class="b">${k ? k + " חסמים" : ""}</div></div>`; }).join("")}</div>`).join("") + `</div>`;
   if (F.zone) { const [b, z] = F.zone.split("|"); h += `<h2 id="zl">בצלאל ${b} · ${esc(z)}</h2><div class="act" style="margin:0 0 10px"><button class="or" data-add="${esc(F.zone)}">+ משימה</button><button data-closezone>סגור</button></div>` + (L.filter(t => t.key === F.zone).sort((a, b) => rank(a) - rank(b) || isOpen(b) - isOpen(a)).map(card).join("") || '<div class="empty">אין משימות באזור הזה.</div>'); }
   $("#main").innerHTML = h; if (F.zone) document.getElementById("zl")?.scrollIntoView({ behavior: "smooth" });
@@ -112,6 +127,8 @@ function vZone(L) {
   const v = viewer(); const ks = v.keys || []; if (!ks.includes(F.zone)) F.zone = ks[0] || "";
   const multiB = new Set(ks.map(k => k.split("|")[0])).size > 1;
   let h = (F.view ? `<div class="note">מצב צפייה: כך ${esc(v.name)} רואה את האפליקציה. עריכה כבויה.</div>` : "") + `<h1>${esc(v.name)} – ${esc(v.title)}</h1><p class="sub">${esc(v.desc)}</p>` + kpis(L);
+  const bs = [...new Set(ks.map(k => k.split("|")[0]))];
+  h += `<div class="act" style="margin:6px 0 0">${bs.map(b => `<button data-status="${b}">📊 סטטוס דירות${bs.length > 1 ? " · בצלאל " + b : ""}</button>`).join("")}</div>`;
   h += `<div class="tabs">${ks.map(k => { const [b, z] = k.split("|"); const n = L.filter(t => t.key === k && isOpen(t)).length; return `<button class="${F.zone === k ? "on" : ""}" data-tab="${esc(k)}">${multiB ? "בצלאל " + b + " · " : ""}${esc(z)} (${n})</button>`; }).join("")}</div>`;
   const ZL = L.filter(t => t.key === F.zone).sort((a, b) => rank(a) - rank(b) || isOpen(b) - isOpen(a));
   h += `<div class="act" style="margin:0 0 12px">${F.view ? "" : `<button class="or" data-add="${esc(F.zone)}">+ משימה חדשה</button>`}</div>` + (ZL.map(card).join("") || '<div class="empty">אין משימות. לחצו "+ משימה חדשה".</div>');
@@ -127,13 +144,79 @@ function card(t) {
 /* ---------- מסך משתמשים (מנהלים) ---------- */
 function vAdmin() {
   let h = `<h1>משתמשים והרשאות</h1><div class="act" style="margin:4px 0 14px"><button data-panelclose>חזרה</button></div>
-  <div class="note">שלב 1: יוצרים לעובד משתמש (אימייל + סיסמה) ב-Firebase Console › Authentication › Add user.<br>שלב 2: כאן משייכים את אותו אימייל לתפקיד. ההרשאות נאכפות בשרת.</div>
+  <div class="note">משייכים כאן את האימייל של העובד לתפקיד, ושולחים לו את הקישור. הוא נכנס עם Google או עם קישור למייל – באותו אימייל. אין סיסמאות.</div>
   <div class="row2"><div class="fld"><label>אימייל</label><input id="aE" type="email" dir="ltr" placeholder="roi@example.com"></div><div class="fld"><label>תפקיד</label><select id="aP">${Object.entries(PROFILES).map(([k, p]) => `<option value="${k}">${esc(p.name)} – ${esc(p.title)}</option>`).join("")}</select></div></div>
-  <div class="act"><button class="pri" id="aAdd">שייך / עדכן</button></div><h2>משויכים (${ROSTER.length})</h2>`;
+  <div class="act"><button class="pri" id="aAdd">שייך / עדכן</button></div>
+  <h2>קישור ל"סטטוס דירות"</h2><div class="note">בוחרים לכל בניין את הפרויקט שלו באפליקציית סטטוס דירות. אחר כך "סנכרון הרשאות": מנהלים יקבלו ניהול, אחראי הדירות בבניין שלהם יקבלו עריכה, וכל השאר צפייה.</div>
+  <div class="row2">${BLDS.map(b => `<div class="fld"><label>בצלאל ${b}</label><select data-link="${b}"><option value="">— לא מקושר —</option>${(MYPROJ || []).map(x => `<option value="${esc(x.id)}" ${LINKS[b] === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}${LINKS[b] && !(MYPROJ || []).some(x => x.id === LINKS[b]) ? `<option value="${esc(LINKS[b])}" selected>${esc(LINKS[b])}</option>` : ""}</select></div>`).join("")}</div>
+  ${MYPROJ === null ? '<p class="sub">טוען פרויקטים…</p>' : ""}<div class="act"><button class="or" id="aSync">סנכרון הרשאות</button></div>
+  <h2>משויכים (${ROSTER.length})</h2>`;
   h += ROSTER.map(r => `<div class="task"><div class="head"><div><div class="t">${esc(r.name)} <span class="sub">· ${esc(r.title)}</span></div><div class="meta" dir="ltr" style="text-align:right">${esc(r.id)}</div></div><span class="st ${r.role === "mgr" ? "s1" : "s0"}">${r.role === "mgr" ? "מנהל" : "גזרה"}</span></div>${r.id !== USER.email.toLowerCase() ? `<div class="acts"><button data-unassign="${esc(r.id)}" style="color:var(--red)">הסר שיוך</button></div>` : ""}</div>`).join("");
-  $("#main").innerHTML = h;
+  $("#main").innerHTML = h; if (MYPROJ === null) loadMyProjects();
+  $("#aSync").onclick = e => { e.target.disabled = true; syncRoles().finally(() => { e.target.disabled = false; }); };
   $("#aAdd").onclick = async () => { const em = $("#aE").value.trim().toLowerCase(); if (!/^\S+@\S+\.\S+$/.test(em)) return toast("אימייל לא תקין"); const p = PROFILES[$("#aP").value];
-    try { await setDoc(doc(db, "roster", em), { ...p, profile: $("#aP").value }); toast("שויך"); $("#aE").value = ""; } catch (e) { toast("אין הרשאה"); } };
+    try { await setDoc(doc(db, "gz_roster", em), { ...p, profile: $("#aP").value }); toast("שויך"); $("#aE").value = ""; } catch (e) { toast("אין הרשאה"); } };
+}
+
+/* ---------- סטטוס דירות (נתונים משותפים עם אפליקציית status-dirot) ---------- */
+function subApts() {
+  aptUnsub.forEach(u => u()); aptUnsub = [];
+  for (const [b, pid] of Object.entries(LINKS)) {
+    if (!pid) continue;
+    aptUnsub.push(onSnapshot(doc(db, "projects", pid), s => { PROJ[pid] = s.exists() ? { id: pid, ...s.data() } : null; delete PERR[pid]; render(); }, e => { PERR[pid] = e.code || "error"; render(); }));
+    aptUnsub.push(onSnapshot(collection(db, "projects", pid, "cells"), s => { const n = {}; for (const d of s.docs) { const x = d.data(); if (x && x.pid != null) n[cid(x.pid, x.tid, x.apt)] = x; } CELLS[pid] = n; render(); }, e => { PERR[pid] = e.code || "error"; render(); }));
+  }
+}
+const aptsOf = p => (p.floors || []).flatMap(f => f.apts.map(a => a.n));
+const cellOf = (p, tid, a) => ((CELLS[p.id] || {})[cid(p.id, tid, a)]) || { s: 0 };
+function aptRole(p) { return p && USER ? (p.roles || {})[USER.email.toLowerCase()] || null : null; }
+function aptCanEdit(p, t) { if (F.view) return false; const r = aptRole(p); if (!r) return false; if (r.role === "admin") return true; if (r.role !== "editor") return false; return !(r.trades || []).length || r.trades.includes(t.name); }
+function aptStats(p, t) { const A = aptsOf(p); let done = 0, wip = 0, rel = 0; for (const a of A) { const v = cellOf(p, t.id, a).s; if (v === 3) continue; rel++; if (v === 2) done++; else if (v === 1) wip++; } return { done, wip, rel }; }
+function vStatus(b) {
+  const pid = LINKS[b], p = pid && PROJ[pid];
+  let h = `<h1>סטטוס דירות · בצלאל ${b}</h1><div class="act" style="margin:4px 0 12px"><button data-panelclose>חזרה</button>${BLDS.filter(x => x !== b && LINKS[x]).map(x => `<button data-status="${x}">בצלאל ${x}</button>`).join("")}</div>`;
+  if (!pid) { $("#main").innerHTML = h + `<div class="note">הבניין עוד לא קושר לפרויקט ב"סטטוס דירות". ${ME && ME.role === "mgr" ? 'קשרו אותו במסך "משתמשים".' : "בקשו מעידן לקשר."}</div>`; return; }
+  if (PERR[pid]) { $("#main").innerHTML = h + `<div class="note">אין לכם הרשאה לפרויקט הזה ב"סטטוס דירות". ${ME && ME.role === "mgr" ? 'במסך "משתמשים" לחצו "סנכרון הרשאות".' : "בקשו מעידן לסנכרן הרשאות."}</div>`; return; }
+  if (!p) { $("#main").innerHTML = h + `<div class="empty">טוען…</div>`; return; }
+  const T = p.trades || [], t = T.find(x => x.id === F.trade);
+  h += `<div class="tabs"><button class="${t ? "" : "on"}" data-trade="">כל המקצועות</button>${T.map(x => { const st = aptStats(p, x); return `<button class="${t && t.id === x.id ? "on" : ""}" data-trade="${esc(x.id)}">${esc(x.name)} ${st.done}/${st.rel}</button>`; }).join("")}</div>`;
+  h += `<div class="lg">${ST_APT.map((n, i) => `<span><i class="a${i}"></i>${n}</span>`).join("")}</div>`;
+  if (!t) {
+    h += `<div class="mx"><table><thead><tr><th>דירה</th>${T.map(x => `<th><span>${esc(x.name)}</span></th>`).join("")}</tr></thead><tbody>` +
+      (p.floors || []).map(f => f.apts.length ? `<tr class="fl"><td colspan="${T.length + 1}">${esc(f.label)}</td></tr>` + f.apts.map(a => `<tr><td><b>${esc(a.n)}</b></td>${T.map(x => `<td><i class="a${cellOf(p, x.id, a.n).s}" title="${esc(x.name)}"></i></td>`).join("")}</tr>`).join("") : "").join("") + `</tbody></table></div><p class="sub">לעדכון: בחרו מקצוע למעלה ולחצו על הדירה.</p>`;
+  } else {
+    const ed = aptCanEdit(p, t), st = aptStats(p, t);
+    h += `<div class="kpis"><div class="kpi"><b>${st.done}/${st.rel}</b><span>${esc(t.name)} – הושלם</span></div><div class="kpi or"><b>${st.wip}</b><span>בביצוע</span></div><div class="kpi red"><b>${st.rel - st.done - st.wip}</b><span>לא התחיל</span></div></div>`;
+    h += `<p class="sub">${ed ? "לחיצה על דירה מחליפה סטטוס: לא התחיל → בביצוע → הושלם → לא רלוונטי." : "צפייה בלבד."}</p><div class="elev">` +
+      (p.floors || []).map(f => `<div class="flr"><div class="fll">${esc(f.label)}</div><div class="fla">${f.apts.length ? f.apts.map(a => `<button class="apt a${cellOf(p, t.id, a.n).s}" style="flex-grow:${a.w || 1}" ${ed ? `data-apt="${esc(a.n)}"` : "disabled"}>${esc(a.n)}</button>`).join("") : '<span class="sub">—</span>'}</div></div>`).join("") + `</div>`;
+  }
+  $("#main").innerHTML = h;
+}
+async function setApt(b, a) {
+  const p = PROJ[LINKS[b]], t = p && (p.trades || []).find(x => x.id === F.trade); if (!t || !aptCanEdit(p, t)) return;
+  const id = cid(p.id, t.id, a), prev = (CELLS[p.id] || {})[id] || null; const s = ((prev ? prev.s : 0) + 1) % 4;
+  const next = { pid: p.id, tid: t.id, tn: t.name, apt: String(a), s, note: prev ? prev.note || "" : "", notes: prev && Array.isArray(prev.notes) ? prev.notes : [], at: Date.now(), by: USER.email.toLowerCase() };
+  (CELLS[p.id] = CELLS[p.id] || {})[id] = next; render();
+  try { await setDoc(doc(db, "projects", p.id, "cells", id), next); } catch (e) { toast("השמירה נכשלה – " + (e.code || "")); }
+}
+async function loadMyProjects() {
+  try { const s = await getDocs(query(collection(db, "projects"), where("memberEmails", "array-contains", USER.email.toLowerCase()))); MYPROJ = s.docs.map(d => ({ id: d.id, name: d.data().name || d.id })); } catch (e) { MYPROJ = []; toast("לא נטענו פרויקטים: " + (e.code || "")); }
+  if (F.panel === "admin") render();
+}
+async function syncRoles() {
+  let n = 0;
+  for (const b of BLDS) {
+    const pid = LINKS[b], p = pid && PROJ[pid]; if (!p) continue;
+    const roles = { ...(p.roles || {}) }; const rk = { viewer: 0, editor: 1, admin: 2 };
+    for (const r of ROSTER) {
+      const em = r.id; const ks = r.keys || [];
+      const want = r.role === "mgr" ? "admin" : ks.includes(K(b, "דירות")) ? "editor" : ks.some(k => k.startsWith(b + "|")) ? "viewer" : null;
+      if (!want) continue; const cur = roles[em];
+      if (!cur || rk[want] > (rk[cur.role] ?? -1)) { roles[em] = { role: want, name: r.name || "", trades: [] }; n++; }
+    }
+    try { await updateDoc(doc(db, "projects", pid), { roles, memberEmails: Object.keys(roles) }); } catch (e) { toast("אין הרשאה לעדכן את פרויקט בצלאל " + b + " (" + (e.code || "") + ")"); return; }
+  }
+  toast(n ? `עודכנו ${n} הרשאות בסטטוס דירות` : "ההרשאות כבר מעודכנות");
 }
 /* ---------- דיאלוגים ---------- */
 function openDlg(h) { $("#dlgb").innerHTML = h; $("#dlg").showModal(); }
@@ -202,13 +285,16 @@ async function seed() {
     S("מתזים מול פתחי מיזוג – הערות כיבוי אש (דירות 7, 8)", "3", "טופס 4"),
     S('מיזוג בממ"דים – השוואת תוכניות ומיפוי לכל דירה', "3", "טופס 4")];
   for (const t of L) { const r = ROSTER.find(r => r.role !== "mgr" && r.profile !== "asad" && (r.keys || []).includes(t.key)); t.owner = r ? r.id : ""; }
-  const b = writeBatch(db); L.forEach(t => b.set(doc(db, "tasks", t.id), t)); await b.commit(); toast("נטענו " + L.length + " משימות");
+  const b = writeBatch(db); L.forEach(t => b.set(doc(db, "gz_tasks", t.id), t)); await b.commit(); toast("נטענו " + L.length + " משימות");
 }
 /* ---------- אירועים ---------- */
 document.addEventListener("click", e => {
-  const T = e.target.closest("button,[data-zone]"); if (!T) return; const d = T.dataset;
+  const T = e.target.closest("button,[data-zone],[data-status]"); if (!T) return; const d = T.dataset;
   if (T.id === "logout") return signOut(auth);
-  if (T.id === "admin") { F.panel = "admin"; return render(); }
+  if (T.id === "admin") { F.panel = "admin"; MYPROJ = null; return render(); }
+  if (d.status) { F.panel = "apt" + d.status; F.trade = ""; return render(); }
+  if ("trade" in d) { F.trade = d.trade; return render(); }
+  if (d.apt) return setApt(F.panel.slice(3), d.apt);
   if (T.id === "seed") { T.disabled = true; return seed().catch(() => toast("אין הרשאה")); }
   if (d.act) { if (d.act === "morning") msgDlg("☀️ סטטוס בוקר", morning()); else if (d.act === "evening") msgDlg("🌙 סיכום ערב", evening()); else F.panel = F.panel === d.act ? "" : d.act; return render(); }
   if ("panelclose" in d) { F.panel = ""; return render(); }
@@ -220,19 +306,31 @@ document.addEventListener("click", e => {
   if (d.set) { const [id, s] = d.set.split("|"); const t = { ...tasks.find(x => x.id === id), status: s }; t.closedAt = s === "הושלם" ? today() : ""; return put(t); }
   if (d.block) { put({ ...tasks.find(x => x.id === d.block), status: "חסם", blockedAt: today() }); return toast("⛔ עלה לאמיל"); }
   if (d.focus) { const t = tasks.find(x => x.id === d.focus); return put({ ...t, focus: !t.focus }); }
-  if (d.unassign) { if (T.dataset.sure) return deleteDoc(doc(db, "roster", d.unassign)).catch(() => toast("אין הרשאה")); T.dataset.sure = 1; T.textContent = "לחצו שוב לאישור"; }
+  if (d.unassign) { if (T.dataset.sure) return deleteDoc(doc(db, "gz_roster", d.unassign)).catch(() => toast("אין הרשאה")); T.dataset.sure = 1; T.textContent = "לחצו שוב לאישור"; }
 });
-document.addEventListener("change", e => { if (e.target.id === "viewAs") { F.view = e.target.value; F.zone = ""; F.panel = ""; render(); } });
+document.addEventListener("change", async e => { const lb = e.target.dataset && e.target.dataset.link;
+  if (lb) { try { await setDoc(doc(db, "gz_meta", "main"), { links: { ...LINKS, [lb]: e.target.value } }, { merge: true }); toast("נשמר"); } catch (x) { toast("אין הרשאה"); } return; }
+  if (e.target.id === "viewAs") { F.view = e.target.value; F.zone = ""; F.panel = ""; render(); } });
 
 /* ---------- הפעלה ---------- */
 if (!configured) render();
-else onAuthStateChanged(auth, async u => {
-  USER = u; ME = null; tasks = []; unsub.forEach(x => x()); unsub = [];
-  if (!u) return render();
-  // קריאת הפרופיל של המשתמש מרשימת השיוכים
-  unsub.push(onSnapshot(doc(db, "roster", u.email.toLowerCase()), s => {
-    const had = !!ME; ME = s.exists() ? { id: s.id, ...s.data() } : null;
-    if (ME && !had) { const keep = unsub.shift(); subscribe(); unsub.unshift(keep); }
-    render();
-  }, () => render()));
-});
+else {
+  if (isSignInWithEmailLink(auth, location.href)) {
+    let em = ""; try { em = localStorage.getItem("bstat-em") || ""; } catch (x) {}
+    if (!em) em = (prompt("לאישור הכניסה – הקלידו שוב את האימייל:") || "").trim().toLowerCase();
+    if (em) signInWithEmailLink(auth, em, location.href).then(() => history.replaceState(null, "", location.pathname)).catch(() => { loginMsg = "הקישור לא תקף או שפג תוקפו – בקשו קישור חדש."; render(); });
+  }
+  onAuthStateChanged(auth, async u => {
+    USER = u; ME = null; tasks = []; unsub.forEach(x => x()); unsub = []; aptUnsub.forEach(x => x()); aptUnsub = []; PROJ = {}; CELLS = {}; PERR = {}; LINKS = {};
+    if (!u) return render();
+    const em = u.email.toLowerCase();
+    unsub.push(onSnapshot(doc(db, "gz_roster", em), s => {
+      const had = !!ME;
+      if (s.exists()) ME = { id: s.id, ...s.data() };
+      else if (SUPER.includes(em)) { ME = { id: em, ...PROFILES.idan, profile: "idan" }; setDoc(doc(db, "gz_roster", em), { ...PROFILES.idan, profile: "idan" }).catch(e => console.warn(e)); }
+      else ME = null;
+      if (ME && !had) { const keep = unsub.shift(); subscribe(); unsub.unshift(keep); }
+      render();
+    }, e => { console.warn(e); render(); }));
+  });
+}
