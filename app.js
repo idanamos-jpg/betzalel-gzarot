@@ -2,6 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/12.6.0/firebas
 import { getAuth, onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, getDoc, onSnapshot, setDoc, updateDoc, arrayUnion, arrayRemove, deleteDoc, getDocs, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
+import { BLDS, ZONES, ST, PRI, K, ALLKEYS, DEFZ, DEFT, TKW, PROFILES, SUPER } from "./shared.js?v=15";
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -11,43 +12,18 @@ const dmy = s => s ? s.slice(8, 10) + "." + s.slice(5, 7) : "";
 const uid = () => "t" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 /* ---------- מבנה הפרויקט ---------- */
-const BLDS = ["3", "5"];
-const ZONES = ["דירות", "לובי ראשי", "מרתף -1", "מרתף -2", "פיתוח", 'ספקים ולו"ז', "טופס 4"];
-const ST = ["פתוח", "בטיפול", "חסם", "הושלם"];
-const PRI = ["גבוהה", "רגילה", "נמוכה"];
-const K = (b, z) => b + "|" + z;
-const ALLKEYS = BLDS.flatMap(b => ZONES.map(z => K(b, z)));
-const DEFZ = { "3": ZONES.slice(), "5": ["דירות", "מרתף -1", "מרתף -2", 'ספקים ולו"ז', "טופס 4"] };
 let STRUCT = {}; // gz_meta/main.zones: { "3": [{ n, subs: [] }], ... }
 const zonesOf = b => (STRUCT[b] && STRUCT[b].length) ? STRUCT[b].map(z => z.n) : DEFZ[b];
 const allKeys = () => BLDS.flatMap(b => zonesOf(b).map(z => K(b, z)));
 const isApt = z => z === "דירות";
 function aptList(b) { const p = PROJ[LINKS[b]]; return p ? (p.floors || []).flatMap(f => f.apts.map(a => String(a.n))) : []; }
 const subsOf = (b, z) => isApt(z) ? aptList(b) : (((STRUCT[b] || []).find(x => x.n === z) || {}).subs || []);
-const DEFT = ["אינסטלציה", "חשמל", "צבע", "ריצוף וחיפוי", "איטום", "גבס", "אלומיניום", "מיזוג", "נגרות ודלתות", "מטבחים ושיש", "מסגרות", "מעלית", "כיבוי אש", "פיתוח וגינון", "ניקיון", "ספקים ואספקה", "תיאום ופיקוח"];
 let TRADES = null;
 const tradesList = () => (TRADES && TRADES.length) ? TRADES : DEFT;
-const TKW = [[/אינסטל|צנרת|נזיל|ברז|סניטר|ניקוז|ביוב|אינטרפוץ|כיור|אסל|מקלחו|דוד/, "אינסטלציה"], [/חשמל|תאור|שקע|לוח |מפסק|גוף תאורה|אינטרקום/, "חשמל"],
-  [/צב[עו]|שפכטל|טיח/, "צבע"], [/ריצוף|רצף|אריח|חיפוי|פנלים|רובה|אבן/, "ריצוף וחיפוי"], [/איטום|רטיבות|הצפה|ממברנ/, "איטום"], [/גבס|הנמכ|תקרה אקוסט/, "גבס"],
-  [/אלומיניום|חלון|ויטרינ|תריס|זיגוג|גריל/, "אלומיניום"], [/מיזוג|מזגן|מעבה|פתחי מיזוג/, "מיזוג"], [/דלת|משקוף|נגר|ארון|ארונות/, "נגרות ודלתות"],
-  [/מטבח|שיש/, "מטבחים ושיש"], [/מעקה|מסגר|פרגול|סורג/, "מסגרות"], [/מעלית/, "מעלית"], [/כיבוי|מתז|ספרינקלר|גלאי|עשן/, "כיבוי אש"],
-  [/פיתוח|גינון|חצר|שביל|גדר|השקיה/, "פיתוח וגינון"], [/ניקיון|פינוי|מיון|פסולת/, "ניקיון"], [/ספק|אספק|הזמנ|מדיד/, "ספקים ואספקה"], [/מכון התקנים|טופס 4|יועץ|תוכנ|בדיק|פיקוח/, "תיאום ופיקוח"]];
 function classify(text) { const t = String(text || ""); for (const [re, n] of TKW) if (re.test(t) && tradesList().includes(n)) return n; return ""; }
 const subLabel = (z, sub) => !sub ? "" : isApt(z) ? "דירה " + sub : sub;
-// תבניות תפקיד – המנהל משייך כל אימייל לאחת מהן במסך "משתמשים"
-const PROFILES = {
-  idan: { name: "עידן עמוס", title: 'סמנכ"ל ביצוע', desc: "מוקד, החלטות ותמונת מצב", role: "mgr", keys: ALLKEYS },
-  emil: { name: "אמיל", title: "מנהל הפרויקט", desc: "משברים מול קבלנים · פתרונות שטח · פתיחת חסמים · קובע את המוקד עם עידן", role: "mgr", keys: ALLKEYS },
-  niv: { name: "ניב", title: 'בקרה, לו"ז וספקים · שני האתרים', desc: 'בקרת תהליכים ולו"ז · סטטוס ספקים: מטבחים, ארונות רחצה, סניטריה, אלומיניום, דלתות · בקרת ביצוע', role: "zone", x: true, keys: [K("3", 'ספקים ולו"ז'), K("5", 'ספקים ולו"ז')] },
-  uri: { name: "אורי", title: "טופס 4 · שני הבניינים", desc: "בניהול ישיר של אמיל", role: "zone", x: true, keys: [K("3", "טופס 4"), K("5", "טופס 4")] },
-  roi: { name: "רועי", title: "בצלאל 3 · הדירות", desc: "ביצוע בשטח מול הקבלנים, דירה אחרי דירה, עד מוכנות לפרוטוקול", role: "zone", keys: [K("3", "דירות")] },
-  mimon: { name: "מימון", title: "בצלאל 3 · פיתוח, לובי ומרתף", desc: "פיתוח, לובי ראשי ומרתף – כולל מרתף -1 ומרתף -2", role: "zone", keys: [K("3", "לובי ראשי"), K("3", "מרתף -1"), K("3", "מרתף -2"), K("3", "פיתוח")] },
-  osid: { name: "אוסיד", title: "בצלאל 5 · אחראי דירות ומרתפים", desc: "אחראי דירות ומרתפים – כולל מרתף -1 ומרתף -2", role: "zone", keys: [K("5", "דירות"), K("5", "מרתף -1"), K("5", "מרתף -2")] },
-  asad: { name: "אסאד", title: "בצלאל 5 · בניהול אוסיד", desc: "עובד יחד עם אוסיד, בניהולו", role: "zone", keys: [K("5", "דירות"), K("5", "מרתף -1"), K("5", "מרתף -2")] }
-};
 
 /* ---------- Firebase (פרויקט משותף עם סטטוס דירות: status-dirot) ---------- */
-const SUPER = ["idanamos@gmail.com"];
 const ST_APT = ["לא התחיל", "בביצוע", "הושלם", "לא רלוונטי"];
 const seg = s => String(s).replace(/[^A-Za-z0-9_\-]/g, c => "+" + c.charCodeAt(0).toString(16));
 const cid = (pid, tid, a) => `${pid}~${tid}~${seg(a)}`;
@@ -118,7 +94,7 @@ function topbar() {
   if (!ME) { $("#me").innerHTML = ""; return; }
   let h = `<span class="pill ${ME.role === "mgr" ? "or" : ME.x ? "tl" : ""}">${esc(ME.name)} · ${esc(ME.title)}</span>`;
   if (ME.role === "mgr") h += `<select id="viewAs" style="width:auto;min-height:38px"><option value="">תמונת מצב מלאה</option>${viewOpts()}</select><button id="zonesBtn" style="min-height:38px">גזרות ואחראים</button><button id="admin" style="min-height:38px">משתמשים</button>`;
-  h += `<button id="logout" style="min-height:38px">יציאה</button>`;
+  h += `<a href="../photo-notes/" target="_blank" rel="noopener" class="nlink" title="פתקי שטח עם תמונות – משם מעבירים הכול לגזרות בלחיצה">📝 Notesapp</a><button id="logout" style="min-height:38px">יציאה</button>`;
   $("#me").innerHTML = h;
 }
 function render() {

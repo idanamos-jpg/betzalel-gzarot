@@ -1,0 +1,122 @@
+// גשר Notesapp → גזרות בצלאל: מעביר רשומות של פתק כמשימות, משבץ כל אחת בגזרה עם AI ושומר ב-Firestore.
+// נטען מתוך Notesapp: const m = await import("../betzalel-gzarot/bridge.js"); await m.sendToZones({...})
+import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js";
+import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
+import { firebaseConfig } from "./firebase-config.js";
+import { BLDS, ST, PRI, K, DEFZ, DEFT, TKW, PROFILES, SUPER } from "./shared.js?v=15";
+
+const FBV = "12.6.0", SITE_KEY = "6Lds3z8uAAAAAEzfkbJHk4W-IMXm0P__ubcPpCYg";
+const AI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash"];
+const DAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
+const pad = n => String(n).padStart(2, "0");
+const today = () => { const d = new Date(); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
+const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+export const APP_URL = new URL("./", import.meta.url).href;
+
+let app, auth, db, checked = false;
+function init() {
+  if (app) return;
+  app = getApps().find(a => a.name === "[DEFAULT]") || initializeApp(firebaseConfig); // אותה התחברות כמו באפליקציית הגזרות
+  auth = getAuth(app); db = getFirestore(app);
+}
+const currentUser = () => new Promise(res => { const u = onAuthStateChanged(auth, x => { u(); res(x); }); });
+
+/** מתחבר (Google) אם צריך ומחזיר את המשתמש והשיוך שלו */
+export async function connect() {
+  init();
+  let user = await currentUser();
+  if (!user) { const pr = new GoogleAuthProvider(); pr.setCustomParameters({ prompt: "select_account" }); user = (await signInWithPopup(auth, pr)).user; }
+  const em = user.email.toLowerCase();
+  const rs = await getDoc(doc(db, "gz_roster", em));
+  let me = rs.exists() ? rs.data() : (SUPER.includes(em) ? { ...PROFILES.idan, profile: "idan" } : null);
+  if (!me) { const e = new Error(`האימייל ${em} לא משויך לגזרות. בקשו מעידן לשייך אותו.`); e.code = "not-assigned"; throw e; }
+  return { email: em, me };
+}
+
+async function loadWorld(me) {
+  const meta = (await getDoc(doc(db, "gz_meta", "main"))).data() || {};
+  const STRUCT = meta.zones || {}, links = meta.links || {}, trades = (meta.trades && meta.trades.length) ? meta.trades : DEFT;
+  const zonesOf = b => (STRUCT[b] && STRUCT[b].length) ? STRUCT[b].map(z => z.n) : DEFZ[b];
+  const apts = {};
+  for (const b of BLDS) { if (!links[b]) continue; try { const p = (await getDoc(doc(db, "projects", links[b]))).data(); apts[b] = p ? (p.floors || []).flatMap(f => f.apts.map(a => String(a.n))) : []; } catch (e) { apts[b] = []; } }
+  const subsOf = (b, z) => z === "דירות" ? (apts[b] || []) : (((STRUCT[b] || []).find(x => x.n === z) || {}).subs || []);
+  const keys = me.role === "mgr" ? BLDS.flatMap(b => zonesOf(b).map(z => K(b, z))) : (me.keys || []);
+  let roster = [];
+  try { const { collection, getDocs } = await import(`https://www.gstatic.com/firebasejs/${FBV}/firebase-firestore.js`); roster = (await getDocs(collection(db, "gz_roster"))).docs.map(d => ({ id: d.id, ...d.data() })); } catch (e) {}
+  return { keys, trades, subsOf, roster };
+}
+function classify(t, trades) { t = String(t || ""); for (const [re, n] of TKW) if (re.test(t) && trades.includes(n)) return n; return ""; }
+
+async function aiPlace(items, W, title) {
+  const [{ initializeAppCheck, ReCaptchaEnterpriseProvider }, AIM] = await Promise.all([
+    import(`https://www.gstatic.com/firebasejs/${FBV}/firebase-app-check.js`), import(`https://www.gstatic.com/firebasejs/${FBV}/firebase-ai.js`)]);
+  if (!checked) { try { initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(SITE_KEY), isTokenAutoRefreshEnabled: true }); } catch (e) {} checked = true; }
+  const { getAI, getGenerativeModel, GoogleAIBackend, Schema } = AIM;
+  const zones = [...new Set(W.keys.map(k => k.split("|")[1]))], blds = [...new Set(W.keys.map(k => k.split("|")[0]))];
+  const one = Schema.object({ properties: {
+    i: Schema.integer(), title: Schema.string(), bld: Schema.enumString({ enum: blds }), zone: Schema.enumString({ enum: zones }),
+    sub: Schema.string(), trade: Schema.enumString({ enum: ["none", ...W.trades] }), owner: Schema.enumString({ enum: ["none", ...Object.keys(PROFILES)] }),
+    priority: Schema.enumString({ enum: PRI }), due: Schema.string(), notes: Schema.string() }, optionalProperties: ["sub", "due", "notes"] });
+  const d = new Date();
+  const subsTxt = W.keys.map(k => { const [b, z] = k.split("|"); const L = W.subsOf(b, z); return L.length ? `${k}: ${L.join(", ")}` : ""; }).filter(Boolean).join(" ; ");
+  const prompt = `אתה עוזר לניהול ביצוע בפרויקט "בצלאל 3 ו-5". קיבלת רשומות מפתק שטח (כל רשומה = משימה אחת, לפעמים עם תמונה). לכל רשומה החזר שיבוץ, עם אותו i.
+היום: יום ${DAYS[d.getDay()]} ${today()}. שם הפתק: "${title}" – השתמש בו כרמז למיקום (בניין/קומה/דירה/אזור) כשהרשומה עצמה לא מציינת.
+גזרות מותרות: ${W.keys.join(", ")}
+תתי-גזרות: ${subsTxt || "אין"} (בדירות – sub הוא מספר הדירה בלבד)
+מקצועות: ${W.trades.join(", ")} (אם לא ברור – none)
+אנשים: ${Object.entries(PROFILES).map(([k, p]) => `${k}=${p.name}`).join(", ")} (owner רק אם נאמר שם במפורש, אחרת none)
+כללים: עבודה בתוך דירה → "דירות"; ספקים/אספקה/הזמנות → 'ספקים ולו"ז'; טופס 4/מכון התקנים/כיבוי אש/מעלית → "טופס 4"; לובי → "לובי ראשי"; חניון/מרתף → "מרתף -1" (אלא אם -2); חצר/גינון/פיתוח → "פיתוח".
+title: כותרת קצרה וברורה (אם הרשומה ריקה ויש תמונה – "תיעוד מצולם" + מיקום אם ידוע). priority "גבוהה" רק אם נאמר דחוף/קריטי. due רק אם נאמר מועד מפורש (YYYY-MM-DD). אל תמציא פרטים.
+הרשומות:
+${items.map((x, i) => `${i}) ${x.text ? x.text.replace(/\s+/g, " ") : "(ללא טקסט)"}${x.trade ? ` [מקצוע שסומן: ${x.trade}]` : ""}${x.blob ? " [יש תמונה]" : ""}`).join("\n")}`;
+  let last;
+  for (const m of AI_MODELS) {
+    try { const model = getGenerativeModel(getAI(app, { backend: new GoogleAIBackend() }), { model: m, generationConfig: { responseMimeType: "application/json", responseSchema: Schema.object({ properties: { items: Schema.array({ items: one }) } }), temperature: 0.1 } });
+      const r = await model.generateContent(prompt); return JSON.parse(r.response.text()).items || []; } catch (e) { last = e; console.warn("AI", m, e); }
+  }
+  throw last || new Error("AI");
+}
+async function shrink(blob, max = 1280) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+    let w = img.naturalWidth, h = img.naturalHeight, s = Math.min(1, max / Math.max(w, h)); w = Math.round(w * s); h = Math.round(h * s);
+    const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, w, h); x.drawImage(img, 0, 0, w, h);
+    let q = 0.72, d = c.toDataURL("image/jpeg", q); while (d.length > 700000 && q > 0.35) { q -= 0.12; d = c.toDataURL("image/jpeg", q); }
+    return { data: d, w, h };
+  } finally { URL.revokeObjectURL(url); }
+}
+
+/**
+ * items: [{ text, trade, blob, done }]  – כל פריט הופך למשימה אחת
+ * onProgress(text) – עדכון מצב לתצוגה
+ * מחזיר [{ i, id, title, bld, zone, sub, trade, owner }]
+ */
+export async function sendToZones({ title = "", items = [], onProgress = () => {} }) {
+  onProgress("מתחבר…"); const { email, me } = await connect();
+  onProgress("טוען גזרות…"); const W = await loadWorld(me);
+  if (!W.keys.length) { const e = new Error("לא שויכו לך גזרות."); e.code = "no-zones"; throw e; }
+  onProgress(`משבץ ${items.length} משימות עם בינה מלאכותית…`);
+  let placed = [];
+  try { placed = await aiPlace(items, W, title); } catch (e) { placed = []; }
+  const out = [];
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i], p = placed.find(x => x.i === i) || {};
+    let key = K(p.bld, p.zone); if (!W.keys.includes(key)) key = W.keys.find(k => k.endsWith("|" + p.zone)) || W.keys.find(k => k.startsWith(p.bld + "|")) || W.keys[0];
+    const [b, z] = key.split("|"); const subs = W.subsOf(b, z), sx = String(p.sub || "").replace(/^דירה\s*/, "").trim();
+    const trade = it.trade || (W.trades.includes(p.trade) ? p.trade : "") || classify(it.text, W.trades);
+    const owner = p.owner && p.owner !== "none" ? (W.roster.find(r => r.profile === p.owner) || {}).id : "";
+    const zoneOwner = (W.roster.find(r => r.role !== "mgr" && r.profile !== "asad" && (r.keys || []).includes(key)) || {}).id;
+    const t = { id: uid("t"), title: String(p.title || it.text || "תיעוד מצולם").trim().slice(0, 200), bld: b, zone: z, key, sub: subs.includes(sx) ? sx : "", trade,
+      owner: owner || zoneOwner || (me.role === "mgr" ? "" : email), priority: PRI.includes(p.priority) ? p.priority : "רגילה", status: it.done ? "הושלם" : "פתוח",
+      notes: [p.notes, it.text && p.title && it.text.trim() !== p.title ? "מהשטח: " + it.text.trim() : ""].filter(Boolean).join(" · ").slice(0, 900),
+      due: /^\d{4}-\d{2}-\d{2}$/.test(p.due || "") ? p.due : "", focus: false, created: today(), updated: today(), closedAt: it.done ? today() : "", blockedAt: "",
+      createdBy: email, updatedBy: email, at: Date.now() + i, photos: [], source: "notesapp", noteTitle: title };
+    onProgress(`שומר ${i + 1}/${items.length}…`);
+    if (it.blob) { try { const im = await shrink(it.blob); const pid = uid("p"); await setDoc(doc(db, "gz_photos", pid), { task: t.id, key, data: im.data, w: im.w, h: im.h, at: Date.now(), by: email }); t.photos.push(pid); } catch (e) { console.warn("photo", e); } }
+    await setDoc(doc(db, "gz_tasks", t.id), t);
+    out.push({ i, id: t.id, title: t.title, bld: b, zone: z, sub: t.sub, trade: t.trade, owner: t.owner, ai: !!placed.length });
+  }
+  return out;
+}
