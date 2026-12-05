@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>בצלאל 3 ו-5 · גזרות</title>
+<meta name="theme-color" content="#E8590C">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="בצלאל">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: site supervisor's clipboard – calm, direct, big targets
+   IDEA: an org chart you can step into – pick your card, see only your zone
+   PICTURE: the zone board itself (buildings × zones) as the first screen
+   COLOUR and TYPE: white, navy #0F172A, safety orange #E8590C, teal #0E7C86 for cross-site; Heebo
+   LAYOUT: top bar, content column ≤1100px, thin orange action bar fixed at bottom */
+:root{color-scheme:light;--bg:#fff;--soft:#F8FAFC;--ink:#0F172A;--mut:#64748B;--line:#E2E8F0;--or:#E8590C;--or-d:#B8460A;--tl:#0E7C86;--ok:#15803D;--red:#DC2626}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;padding-top:env(safe-area-inset-top);background:var(--bg);color:var(--ink);font:17px/1.5 Heebo,Arial,sans-serif;overflow-x:clip;padding-bottom:84px}
+button,input,select,textarea{font:inherit;font-size:16px;color:var(--ink)}
+button{cursor:pointer;min-height:44px;border-radius:10px;border:1px solid var(--line);background:#fff;padding:6px 14px;font-weight:600}
+button.pri{background:var(--ink);color:#fff;border-color:var(--ink)}button.or{background:var(--or);color:#fff;border-color:var(--or)}
+input,select,textarea{min-height:44px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff;width:100%}
+textarea{min-height:80px}
+:focus-visible{outline:3px solid var(--or);outline-offset:2px}
+.top{display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between;padding:14px max(4vw,14px);border-bottom:1px solid var(--line);position:sticky;top:0;background:#fff;z-index:5}
+.brand{font-weight:800;font-size:20px}.brand small{display:block;font-size:13px;color:var(--mut);font-weight:400}
+.me{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 12px;font-size:14px;font-weight:600;background:var(--soft);border:1px solid var(--line)}
+.pill.tl{background:#E6F4F5;border-color:#B7DEE1;color:var(--tl)}.pill.or{background:#FDEEE6;border-color:#F7C8AE;color:var(--or-d)}
+main{max-width:1100px;margin:0 auto;padding:18px max(4vw,14px)}
+h1{font-size:clamp(26px,5vw,36px);line-height:1.1;margin:0 0 4px}h2{font-size:22px;margin:26px 0 10px}
+.sub{color:var(--mut);font-size:15px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:16px 0}
+.kpi{background:var(--soft);border-radius:14px;padding:14px}.kpi b{display:block;font-size:34px;line-height:1.1}.kpi span{font-size:14px;color:var(--mut)}
+.kpi.red b{color:var(--red)}.kpi.or b{color:var(--or)}
+.board{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.bld{border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.bld h3{margin:0;padding:12px 16px;background:var(--ink);color:#fff;font-size:18px}
+.zone{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:12px 16px;border-top:1px solid var(--line);cursor:pointer}
+.zone:hover{background:var(--soft)}.zone .who{font-size:13px;color:var(--mut)}.zone .n{font-weight:800;font-size:20px}.zone .b{font-weight:800;color:var(--red);font-size:14px}
+.zone.x{border-inline-start:5px solid var(--tl)}
+.tabs{display:flex;gap:6px;overflow-x:auto;margin:10px 0 14px;padding-bottom:4px}.tabs button{flex:none;border-radius:999px}.tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.task{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:10px;background:#fff}
+.task.blk{border-color:#FCA5A5;background:#FEF2F2}.task.done{opacity:.6}
+.task .t{font-weight:600;font-size:17px}.task .meta{font-size:13px;color:var(--mut);margin-top:2px}
+.task .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.task .acts button{min-height:38px;font-size:14px;padding:4px 10px}
+.st{font-size:13px;font-weight:800;border-radius:999px;padding:2px 10px;white-space:nowrap}
+.s0{background:#F1F5F9}.s1{background:#FEF3C7;color:#92400E}.s2{background:#FEE2E2;color:var(--red)}.s3{background:#DCFCE7;color:var(--ok)}
+.star{color:var(--or);font-weight:800}
+.head{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}
+.empty{padding:22px;text-align:center;color:var(--mut);background:var(--soft);border-radius:14px}
+.bar{position:fixed;bottom:0;inset-inline:0;background:var(--or);display:grid;grid-template-columns:repeat(4,1fr);z-index:6;padding-bottom:env(safe-area-inset-bottom)}
+.bar[hidden]{display:none}
+.bar button{background:transparent;border:0;border-radius:0;color:#fff;font-size:13px;line-height:1.2;min-height:62px;padding:6px 4px}
+.bar button span{display:block;font-size:20px}
+.bar button.on{background:#C94A08}
+dialog{border:0;border-radius:18px;padding:0;width:min(560px,94vw);max-height:90vh}dialog::backdrop{background:#0F172A88}
+.dlg{padding:20px}.dlg h2{margin-top:0}
+.fld{margin:10px 0}.fld label{display:block;font-size:14px;color:var(--mut);margin-bottom:4px}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.act{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.msg{white-space:pre-wrap;background:var(--soft);border-radius:12px;padding:12px;font-size:15px;max-height:50vh;overflow:auto}
+.login{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-top:16px}
+.ucard{text-align:start;border:1px solid var(--line);border-radius:16px;padding:14px;background:#fff;min-height:auto}
+.ucard b{display:block;font-size:18px}.ucard small{color:var(--mut);font-weight:400;display:block;margin-top:2px}
+.ucard.mgr{border-top:5px solid var(--or)}.ucard.x{border-top:5px solid var(--tl)}.ucard.z{border-top:5px solid var(--ink)}
+.note{background:#FFF7ED;border:1px solid #FED7AA;border-radius:12px;padding:10px 12px;font-size:14px;margin:10px 0}
+@media(max-width:600px){.row2{grid-template-columns:1fr}.zone{grid-template-columns:minmax(0,1fr) auto}.zone .b{grid-column:1/-1}}
+@media(prefers-reduced-motion:no-preference){.task{animation:in .25s ease both}@keyframes in{from{opacity:0;transform:translateY(6px)}}}
+</style>
+</head><body>
+<div class="top"><div class="brand">בצלאל 3 ו-5<small>ניהול גזרות ומשימות</small></div><div class="me" id="me"></div></div>
+<main id="main"><div class="empty">טוען…</div></main>
+<nav class="bar" id="bar" hidden>
+<button data-act="morning"><span>☀️</span>סטטוס בוקר</button>
+<button data-act="evening"><span>🌙</span>סיכום ערב</button>
+<button data-act="blocks"><span>⛔</span>חסמים לאמיל</button>
+<button data-act="focus"><span>📌</span>מוקד אמיל</button>
+</nav>
+<dialog id="dlg"><div class="dlg" id="dlgb"></div></dialog>
+<script type="module" src="app.js"></script>
+<script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}))</script>
+</body></html>

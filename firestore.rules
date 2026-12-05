@@ -1,0 +1,28 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null && request.auth.token.email != null; }
+    function me() { return get(/databases/$(database)/documents/roster/$(request.auth.token.email.lower())).data; }
+    function assigned() { return signedIn() && exists(/databases/$(database)/documents/roster/$(request.auth.token.email.lower())); }
+    function isMgr() { return assigned() && me().role == 'mgr'; }
+    function inScope(key) { return assigned() && (me().role == 'mgr' || key in me().keys); }
+
+    // שיוך משתמשים לתפקידים – כל משתמש מחובר קורא (לשמות), רק מנהל כותב
+    match /roster/{email} {
+      allow read: if signedIn();
+      allow write: if isMgr();
+    }
+
+    // משימות – כל אחד רק בגזרה שלו; מנהלים בכל מקום
+    match /tasks/{id} {
+      allow read: if inScope(resource.data.key);
+      allow create: if inScope(request.resource.data.key)
+                    && request.resource.data.key == request.resource.data.bld + '|' + request.resource.data.zone
+                    && (isMgr() || request.resource.data.focus == false);
+      allow update: if inScope(resource.data.key) && inScope(request.resource.data.key)
+                    && request.resource.data.key == request.resource.data.bld + '|' + request.resource.data.zone
+                    && (isMgr() || request.resource.data.focus == resource.data.focus);
+      allow delete: if inScope(resource.data.key);
+    }
+  }
+}
