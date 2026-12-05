@@ -1,6 +1,6 @@
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import { getAuth, onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, getDocs, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js";
+import { getAuth, onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js";
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, getDocs, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
 const $ = s => document.querySelector(s);
@@ -35,11 +35,11 @@ const ST_APT = ["לא התחיל", "בביצוע", "הושלם", "לא רלוו�
 const seg = s => String(s).replace(/[^A-Za-z0-9_\-]/g, c => "+" + c.charCodeAt(0).toString(16));
 const cid = (pid, tid, a) => `${pid}~${tid}~${seg(a)}`;
 const configured = !String(firebaseConfig.apiKey || "").includes("PASTE");
-let auth, db;
+let auth, db, fbApp;
 if (configured) {
-  const app = initializeApp(firebaseConfig);
-  auth = getAuth(app);
-  db = initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+  fbApp = initializeApp(firebaseConfig);
+  auth = getAuth(fbApp);
+  db = initializeFirestore(fbApp, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
 }
 
 let USER = null, ME = null, ROSTER = [], tasks = [], unsub = [], F = { zone: "", panel: "", view: "", trade: "" };
@@ -115,7 +115,7 @@ function aptRow(b) { const p = PROJ[LINKS[b]]; let t = "";
   if (p) { let d = 0, r = 0; for (const x of p.trades || []) { const st = aptStats(p, x); d += st.done; r += st.rel; } t = r ? Math.round(d * 100 / r) + "%" : ""; }
   return `<div class="zone aptz" data-status="${b}"><div><b>📊 סטטוס דירות</b><div class="who">לפי מקצוע · ${LINKS[b] ? "מקושר" : "לא מקושר"}</div></div><div class="n">${t}</div><div class="b"></div></div>`; }
 function vMgr() {
-  const L = tasks; let h = `<h1>תמונת מצב – בצלאל 3 ו-5</h1><p class="sub">${esc(ME.desc)}</p><div class="act"><button class="or big" data-add="3|דירות">＋ משימה חדשה</button></div>` + kpis(L);
+  const L = tasks; let h = `<h1>תמונת מצב – בצלאל 3 ו-5</h1><p class="sub">${esc(ME.desc)}</p><div class="act"><button class="pri big" data-ai="1">✨ משימה מהירה (AI)</button><button class="or big" data-add="3|דירות">＋ משימה חדשה</button></div>` + kpis(L);
   if (!L.length) h += `<div class="note">אין עדיין משימות. <button id="seed" class="or" style="margin-inline-start:8px">טען נתוני פתיחה</button></div>`;
   const bl = L.filter(t => t.status === "חסם").sort((a, b) => (a.blockedAt || "").localeCompare(b.blockedAt || ""));
   if (bl.length) h += `<h2>⛔ חסמים – לטיפול אמיל היום</h2>` + bl.map(card).join("");
@@ -132,7 +132,7 @@ function vZone(L) {
   h += `<div class="act" style="margin:6px 0 0">${bs.map(b => `<button data-status="${b}">📊 סטטוס דירות${bs.length > 1 ? " · בצלאל " + b : ""}</button>`).join("")}</div>`;
   h += `<div class="tabs">${ks.map(k => { const [b, z] = k.split("|"); const n = L.filter(t => t.key === k && isOpen(t)).length; return `<button class="${F.zone === k ? "on" : ""}" data-tab="${esc(k)}">${multiB ? "בצלאל " + b + " · " : ""}${esc(z)} (${n})</button>`; }).join("")}</div>`;
   const ZL = L.filter(t => t.key === F.zone).sort((a, b) => rank(a) - rank(b) || isOpen(b) - isOpen(a));
-  h += `<div class="act" style="margin:0 0 12px">${F.view ? "" : `<button class="or big" data-add="${esc(F.zone)}">＋ משימה חדשה ב${esc(F.zone.split("|")[1] || "")}</button>`}</div>` + (ZL.map(card).join("") || '<div class="empty">אין משימות. לחצו "+ משימה חדשה".</div>');
+  h += `<div class="act" style="margin:0 0 12px">${F.view ? "" : `<button class="pri big" data-ai="1">✨ משימה מהירה (AI)</button><button class="or big" data-add="${esc(F.zone)}">＋ משימה חדשה ב${esc(F.zone.split("|")[1] || "")}</button>`}</div>` + (ZL.map(card).join("") || '<div class="empty">אין משימות. לחצו "+ משימה חדשה".</div>');
   $("#main").innerHTML = h;
 }
 function vList(title, L, emptyMsg) { $("#main").innerHTML = `<h1>${title}</h1><div class="act" style="margin:4px 0 14px"><button data-panelclose>חזרה</button></div>` + (L.sort((a, b) => rank(a) - rank(b)).map(card).join("") || `<div class="empty">${emptyMsg}</div>`); }
@@ -219,10 +219,117 @@ async function syncRoles() {
   }
   toast(n ? `עודכנו ${n} הרשאות בסטטוס דירות` : "ההרשאות כבר מעודכנות");
 }
+
+/* ---------- משימה מהירה: AI משבץ לפי מה שנאמר ---------- */
+const FBV = "12.6.0";
+const SITE_KEY = "6Lds3z8uAAAAAEzfkbJHk4W-IMXm0P__ubcPpCYg"; // מפתח ציבורי (reCAPTCHA Enterprise) ל-App Check
+const AI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash", "gemini-3-flash-preview"];
+let aiModel = null, aiCheck = false;
+const DAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
+const myKeys = () => ME.role === "mgr" ? ALLKEYS : (ME.keys || []);
+async function aiReady(name) {
+  const [{ initializeAppCheck, ReCaptchaEnterpriseProvider }, AIM] = await Promise.all([
+    import(`https://www.gstatic.com/firebasejs/${FBV}/firebase-app-check.js`), import(`https://www.gstatic.com/firebasejs/${FBV}/firebase-ai.js`)]);
+  if (!aiCheck) { initializeAppCheck(fbApp, { provider: new ReCaptchaEnterpriseProvider(SITE_KEY), isTokenAutoRefreshEnabled: true }); aiCheck = true; }
+  const { getAI, getGenerativeModel, GoogleAIBackend, Schema } = AIM;
+  const ks = myKeys(), zones = [...new Set(ks.map(k => k.split("|")[1]))], blds = [...new Set(ks.map(k => k.split("|")[0]))];
+  const item = Schema.object({ properties: {
+    title: Schema.string({ description: "כותרת קצרה וברורה של המשימה בעברית, כולל מספר דירה אם נאמר" }),
+    bld: Schema.enumString({ enum: blds }), zone: Schema.enumString({ enum: zones }),
+    owner: Schema.enumString({ enum: ["", ...Object.keys(PROFILES)] }),
+    priority: Schema.enumString({ enum: PRI }), status: Schema.enumString({ enum: ["פתוח", "בטיפול", "חסם"] }),
+    due: Schema.string({ description: "YYYY-MM-DD או ריק" }), notes: Schema.string(), focus: Schema.boolean() },
+    optionalProperties: ["owner", "due", "notes", "focus"] });
+  return getGenerativeModel(getAI(fbApp, { backend: new GoogleAIBackend() }), { model: name,
+    generationConfig: { responseMimeType: "application/json", responseSchema: Schema.object({ properties: { tasks: Schema.array({ items: item }) } }), temperature: 0.1 } });
+}
+function aiPrompt(text) {
+  const d = new Date(), ks = myKeys();
+  const people = Object.entries(PROFILES).map(([k, p]) => `${k} = ${p.name} (${p.title}${p.role === "mgr" ? "" : "; גזרות: " + p.keys.join(", ")})`).join("\n");
+  return `אתה עוזר לניהול ביצוע בפרויקט בנייה "בצלאל 3 ו-5" (שני בניינים: 3 ו-5). המשתמש אמר/כתב בעברית משימה אחת או יותר. פרק לרשימת משימות ושבץ כל אחת בבניין ובגזרה הנכונים.
+היום: יום ${DAYS[d.getDay()]} ${today()}. שבוע העבודה: ראשון–שישי.
+גזרות מותרות למשתמש (בניין|גזרה): ${ks.join(", ")}
+אנשים (owner = המפתח):\n${people}
+כללי שיבוץ:
+- עבודה בתוך דירה (צבע, ריצוף, סניטריה, ארונות בדירה, נזילה בדירה, מיזוג בדירה, דירה N) → "דירות".
+- ספקים, הזמנות, מועדי אספקה, מדידות ספק, לו"ז, מטבחים/ארונות/אלומיניום/דלתות/שיש מצד הספק → 'ספקים ולו"ז'.
+- טופס 4, מכון התקנים, כיבוי אש, מעלית, יועצים, אישורים, ביקורות → "טופס 4".
+- לובי כניסה → "לובי ראשי". חניון/מרתף → "מרתף -1" אלא אם נאמר מינוס 2. חצר, גינון, שבילים, גדרות, פיתוח → "פיתוח".
+- בניין: לפי מה שנאמר ("בצלאל 5", "בבניין 5"). אם לא נאמר – בצלאל 3, אלא אם למשתמש יש גזרות רק בבניין אחר.
+- owner: רק אם נאמר שם במפורש (למשל "שרועי יטפל", "לאמיל"). אחרת השאר ריק.
+- priority: "גבוהה" אם נאמר דחוף/היום/קריטי/בהקדם; "נמוכה" אם נאמר לא דחוף; אחרת "רגילה".
+- status: "חסם" אם המשימה תקועה וממתינה להחלטה/גורם אחר, או נאמר "חסם"/"להעלות לאמיל"; "בטיפול" אם נאמר שכבר מטפלים; אחרת "פתוח".
+- due: רק אם נאמר מועד מפורש (מחר, יום ראשון, 10.12). חשב תאריך מדויק לפי היום. אם אין מועד או שהוא לא חד-משמעי – השאר ריק. אל תמציא תאריכים.
+- focus: true רק אם נאמר "מוקד"/"לפוקוס".
+- notes: פרטים נוספים שנאמרו ולא נכנסו לכותרת. אל תמציא פרטים.
+הטקסט:
+"""${text}"""`;
+}
+function localParse(text) {
+  const parts = text.split(/\n|(?:^|\s)\d+[.)]\s|;/).map(s => s.trim()).filter(s => s.length > 2);
+  const ks = myKeys();
+  return parts.map(s => {
+    const b = /(?:בצלאל|בניין)\s*5|\b5\b/.test(s) && ks.some(k => k.startsWith("5|")) ? "5" : ks.some(k => k.startsWith("3|")) ? "3" : "5";
+    const z = /טופס 4|מכון התקנים|כיבוי|מעלית|יועץ/.test(s) ? "טופס 4" : /ספק|אספק|הזמנ|מדיד/.test(s) ? 'ספקים ולו"ז' : /לובי/.test(s) ? "לובי ראשי" : /מינוס 2|-2/.test(s) ? "מרתף -2" : /מרתף|חניון/.test(s) ? "מרתף -1" : /פיתוח|גינון|חצר|גדר/.test(s) ? "פיתוח" : "דירות";
+    return { title: s, bld: b, zone: z, priority: /דחוף|היום|קריטי/.test(s) ? "גבוהה" : "רגילה", status: /חסם|תקוע|מחכ/.test(s) ? "חסם" : "פתוח", due: "", notes: "", owner: "" };
+  });
+}
+async function aiTasks(text) {
+  for (const m of (aiModel ? [aiModel] : AI_MODELS)) {
+    try { const model = await aiReady(m); const r = await model.generateContent(aiPrompt(text)); const j = JSON.parse(r.response.text()); aiModel = m; return { list: j.tasks || [], ai: true }; }
+    catch (e) { console.warn("AI", m, e); if (aiModel) break; }
+  }
+  return { list: localParse(text), ai: false };
+}
+function normTask(x) {
+  const ks = myKeys(); let key = K(x.bld, x.zone); let moved = false;
+  if (!ks.includes(key)) { const alt = ks.find(k => k.endsWith("|" + x.zone)) || ks.find(k => k.startsWith(x.bld + "|")) || ks[0]; key = alt; moved = true; }
+  const [b, z] = key.split("|");
+  const byProf = x.owner && ROSTER.find(r => r.profile === x.owner);
+  const zoneOwner = ROSTER.find(r => r.role !== "mgr" && r.profile !== "asad" && (r.keys || []).includes(key));
+  const due = /^\d{4}-\d{2}-\d{2}$/.test(x.due || "") ? x.due : "";
+  return { id: uid(), title: String(x.title || "").trim(), bld: b, zone: z, owner: (byProf || zoneOwner || {}).id || (ME.role === "mgr" ? "" : USER.email.toLowerCase()),
+    priority: PRI.includes(x.priority) ? x.priority : "רגילה", status: ["פתוח", "בטיפול", "חסם"].includes(x.status) ? x.status : "פתוח",
+    notes: String(x.notes || "").trim(), due, focus: ME.role === "mgr" && !!x.focus, created: today(), closedAt: "", blockedAt: x.status === "חסם" ? today() : "", _moved: moved };
+}
+let AIP = [];
+function aiDlg() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  openDlg(`<h2>✨ משימה מהירה</h2><p class="sub">כתבו או אמרו מה צריך לעשות – אפשר כמה משימות ברצף. הבינה המלאכותית תשבץ כל משימה בבניין, בגזרה ובאחראי, ואתם מאשרים.</p>
+  <div class="fld"><textarea id="aiT" style="min-height:120px" placeholder="לדוגמה: דירה 12 בבצלאל 3 יש נזילה ליד מכונת הכביסה, דחוף. ובבצלאל 5 לבדוק עם מכון התקנים את המעלית עד יום שלישי."></textarea></div>
+  <div class="act">${SR ? '<button id="aiMic">🎙️ הקלטה</button>' : ""}<button class="or" id="aiGo">✨ שבץ משימות</button><button id="aiX">ביטול</button></div>
+  ${SR ? "" : '<p class="sub">טיפ: אפשר להכתיב עם המיקרופון שבמקלדת של הטלפון.</p>'}<div id="aiR"></div>`);
+  $("#aiX").onclick = () => $("#dlg").close();
+  if (SR) { let rec = null; $("#aiMic").onclick = e => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR(); rec.lang = "he-IL"; rec.interimResults = true; rec.continuous = true; const base = $("#aiT").value ? $("#aiT").value + " " : "";
+    rec.onresult = ev => { let s = ""; for (const r of ev.results) s += r[0].transcript; $("#aiT").value = base + s; };
+    rec.onend = () => { rec = null; e.target.textContent = "🎙️ הקלטה"; e.target.classList.remove("or"); };
+    rec.onerror = ev => toast("ההקלטה נכשלה: " + ev.error);
+    rec.start(); e.target.textContent = "⏹️ עצור"; e.target.classList.add("or"); }; }
+  $("#aiGo").onclick = async e => {
+    const text = $("#aiT").value.trim(); if (!text) return $("#aiT").focus();
+    e.target.disabled = true; e.target.textContent = "משבץ…"; $("#aiR").innerHTML = "";
+    const r = await aiTasks(text); e.target.disabled = false; e.target.textContent = "✨ שבץ שוב";
+    AIP = r.list.map(normTask).filter(t => t.title);
+    if (!AIP.length) { $("#aiR").innerHTML = '<div class="note">לא זוהתה משימה. נסו לנסח שוב.</div>'; return; }
+    aiList(r.ai);
+  };
+}
+function aiList(ai) {
+  $("#aiR").innerHTML = `${ai ? "" : '<div class="note">הבינה המלאכותית לא זמינה כרגע – שובץ לפי מילות מפתח. בדקו לפני שמירה.</div>'}<h2 style="margin-top:14px">${AIP.length} משימות לאישור</h2>` +
+    AIP.map((t, i) => `<div class="task"><div class="head"><div><div class="t">${esc(t.title)}</div><div class="meta">בצלאל ${esc(t.bld)} · <b>${esc(t.zone)}</b> · ${esc(nameOf(t.owner) || "ללא אחראי")} · עדיפות ${esc(t.priority)}${t.due ? " · יעד " + dmy(t.due) : ""}${t.focus ? " · 📌 מוקד" : ""}</div>${t.notes ? `<div class="meta">${esc(t.notes)}</div>` : ""}${t._moved ? '<div class="meta" style="color:var(--red)">הגזרה הוחלפה לגזרה שמותרת לך</div>' : ""}</div><span class="st s${ST.indexOf(t.status)}">${esc(t.status)}</span></div>
+    <div class="acts"><button data-aied="${i}">עריכה</button><button data-aidel="${i}" style="color:var(--red)">הסר</button></div></div>`).join("") +
+    `<div class="act"><button class="or big" id="aiSave">✓ הוסף ${AIP.length > 1 ? "את כל ה-" + AIP.length : "משימה"}</button></div>`;
+  $("#aiSave").onclick = async () => { const L = AIP.map(({ _moved, ...t }) => t); $("#dlg").close(); for (const t of L) await put(t); toast(`נוספו ${L.length} משימות`); };
+  $("#aiR").querySelectorAll("[data-aidel]").forEach(b => b.onclick = () => { AIP.splice(+b.dataset.aidel, 1); AIP.length ? aiList(ai) : ($("#aiR").innerHTML = ""); });
+  $("#aiR").querySelectorAll("[data-aied]").forEach(b => b.onclick = () => { const { _moved, ...t } = AIP[+b.dataset.aied]; AIP.splice(+b.dataset.aied, 1); $("#dlg").close(); editDlg(t, null, true, () => aiReopen(ai)); });
+}
+function aiReopen(ai) { if (!AIP.length) return; openDlg(`<h2>✨ משימה מהירה</h2><div id="aiR"></div><div class="act"><button id="aiX">סגור</button></div>`); $("#aiX").onclick = () => $("#dlg").close(); aiList(ai); }
 /* ---------- דיאלוגים ---------- */
 function openDlg(h) { $("#dlgb").innerHTML = h; $("#dlg").showModal(); }
-function editDlg(t, preset) {
-  const isNew = !t; const myKeys = ME.role === "mgr" ? ALLKEYS : ME.keys;
+function editDlg(t, preset, fresh, onDone) {
+  const isNew = !t || !!fresh; const myKeys = ME.role === "mgr" ? ALLKEYS : ME.keys;
   const [pb, pz] = (preset || myKeys[0]).split("|");
   t = t || { id: uid(), title: "", bld: pb, zone: pz, owner: ME.role === "mgr" ? "" : USER.email.toLowerCase(), priority: "רגילה", status: "פתוח", notes: "", due: "", focus: false, created: today(), closedAt: "", blockedAt: "" };
   const blds = [...new Set(myKeys.map(k => k.split("|")[0]))];
@@ -235,12 +342,12 @@ function editDlg(t, preset) {
   <div class="act"><button class="pri" id="fSave">שמור</button><button id="fCancel">ביטול</button>${isNew ? "" : `<button id="fDel" style="color:var(--red);margin-inline-start:auto">מחק</button>`}</div>`);
   const fillZ = () => { const b = $("#fB").value; $("#fZ").innerHTML = myKeys.filter(k => k.startsWith(b + "|")).map(k => k.split("|")[1]).map(z => `<option ${t.zone === z ? "selected" : ""}>${esc(z)}</option>`).join(""); fillO(); };
   const fillO = () => { const k = K($("#fB").value, $("#fZ").value); const c = ROSTER.filter(r => r.role === "mgr" || (r.keys || []).includes(k)); const def = c.some(r => r.id === t.owner) ? t.owner : (c.find(r => r.role !== "mgr") || c[0] || {}).id; $("#fO").innerHTML = c.map(r => `<option value="${esc(r.id)}" ${def === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join(""); };
-  fillZ(); $("#fB").onchange = fillZ; $("#fZ").onchange = fillO; $("#fCancel").onclick = () => $("#dlg").close();
+  fillZ(); $("#fB").onchange = fillZ; $("#fZ").onchange = fillO; $("#fCancel").onclick = () => { $("#dlg").close(); if (onDone) onDone(); };
   if ($("#fDel")) $("#fDel").onclick = () => { if ($("#fDel").dataset.sure) { $("#dlg").close(); del(t.id); } else { $("#fDel").dataset.sure = 1; $("#fDel").textContent = "לחצו שוב למחיקה"; } };
   $("#fSave").onclick = () => { const title = $("#fT").value.trim(); if (!title) return $("#fT").focus(); const s = $("#fS").value;
     const n = { ...t, title, bld: $("#fB").value, zone: $("#fZ").value, owner: $("#fO").value || "", priority: $("#fP").value, status: s, due: $("#fD").value, notes: $("#fN").value.trim() };
     if (s === "הושלם" && t.status !== "הושלם") n.closedAt = today(); if (s !== "הושלם") n.closedAt = ""; if (s === "חסם" && t.status !== "חסם") n.blockedAt = today();
-    $("#dlg").close(); put(n); toast("נשמר"); };
+    $("#dlg").close(); put(n); toast("נשמר"); if (onDone) onDone(); };
 }
 function msgDlg(title, text) {
   openDlg(`<h2>${title}</h2><div class="msg">${esc(text)}</div><div class="act"><button class="or" id="mCopy">העתק הודעה</button><a href="https://wa.me/?text=${encodeURIComponent(text)}" target="_blank" rel="noopener"><button>וואטסאפ</button></a><button id="mClose">סגור</button></div>`);
@@ -302,6 +409,7 @@ document.addEventListener("click", e => {
   if (d.zone) { F.zone = F.zone === d.zone ? "" : d.zone; return render(); }
   if ("closezone" in d) { F.zone = ""; return render(); }
   if (d.tab) { F.zone = d.tab; return render(); }
+  if (d.ai) return aiDlg();
   if (d.add) return editDlg(null, d.add);
   if (d.edit) return editDlg(tasks.find(t => t.id === d.edit));
   if (d.set) { const [id, s] = d.set.split("|"); const t = { ...tasks.find(x => x.id === id), status: s }; t.closedAt = s === "הושלם" ? today() : ""; return put(t); }
