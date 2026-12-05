@@ -6,6 +6,7 @@
     function gzPath() { return /databases/$(database)/documents/gz_roster/$(gzEmail()); }
     function gzAssigned() { return gzSigned() && exists(gzPath()); }
     function gzMgr() { return gzSuper() || (gzAssigned() && get(gzPath()).data.role == 'mgr'); }
+    function gzCtl() { return gzAssigned() && get(gzPath()).data.get('ctl', false) == true; }
     function gzIn(key) { return gzMgr() || (gzAssigned() && key in get(gzPath()).data.keys); }
 
     match /gz_roster/{email} {
@@ -17,7 +18,7 @@
       allow write: if gzMgr();
     }
     match /gz_tasks/{id} {
-      allow read: if gzIn(resource.data.key);
+      allow read: if gzIn(resource.data.key) || gzCtl();
       allow create: if gzIn(request.resource.data.key)
                     && request.resource.data.key == request.resource.data.bld + '|' + request.resource.data.zone
                     && (gzMgr() || request.resource.data.focus == false);
@@ -31,5 +32,18 @@
       allow create: if gzIn(request.resource.data.key) && request.resource.data.by == gzEmail()
                     && request.resource.data.data is string && request.resource.data.data.size() < 900000;
       allow delete: if gzIn(resource.data.key);
+    }
+    match /gz_checks/{id} {
+      allow read: if gzIn(resource.data.key) || gzCtl();
+      allow create: if gzMgr() || (gzIn(request.resource.data.key) && !('v' in request.resource.data))
+                    || (gzCtl() && !('s' in request.resource.data) && !('note' in request.resource.data));
+      allow update: if request.resource.data.key == resource.data.key && (gzMgr()
+                    || (gzIn(resource.data.key) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['s', 'note', 'by', 'at']))
+                    || (gzCtl() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['v', 'vnote', 'vby', 'vat'])));
+      allow delete: if gzMgr();
+    }
+    match /gz_tokens/{id} {
+      allow read, delete: if gzMgr() || (gzSigned() && resource.data.email == gzEmail());
+      allow create, update: if gzSigned() && request.resource.data.email == gzEmail();
     }
     // ===== סוף גזרות בצלאל =====
