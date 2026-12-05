@@ -104,7 +104,7 @@ export async function sendToZones({ title = "", items = [], onProgress = () => {
   for (let i = 0; i < items.length; i++) {
     const it = items[i], p = placed.find(x => x.i === i) || {};
     if (it.hintBld && p.bld !== it.hintBld) p.bld = it.hintBld;
-    let key = K(p.bld, p.zone); if (!W.keys.includes(key)) key = W.keys.find(k => k.endsWith("|" + p.zone)) || W.keys.find(k => k.startsWith(p.bld + "|")) || W.keys[0];
+    let key = K(p.bld, p.zone); if (!W.keys.includes(key)) key = W.keys.find(k => k.startsWith(p.bld + "|") && k.endsWith("|" + p.zone)) || W.keys.find(k => k.startsWith(p.bld + "|")) || W.keys.find(k => k.endsWith("|" + p.zone)) || W.keys[0];
     const [b, z] = key.split("|"); const subs = W.subsOf(b, z), am = String(it.text || "").match(/דירה\s*(\d+)/), sx = String(p.sub || (am ? am[1] : "")).replace(/^דירה\s*/, "").trim();
     const trade = it.trade || (W.trades.includes(p.trade) ? p.trade : "") || classify(it.text, W.trades);
     const owner = p.owner && p.owner !== "none" ? (W.roster.find(r => r.profile === p.owner) || {}).id : "";
