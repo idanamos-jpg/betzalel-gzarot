@@ -689,18 +689,68 @@ async function writeCk(t, i, patch) {
   if (patch.s === "done" && canEdit(t) && isOpen(t)) { const d = planOf(t) || []; if (d.every((v, j) => !v || (j === i ? true : (PL.checks[ckKey(PL.ws, t.id, j)] || {}).s === "done"))) { put({ ...t, status: "הושלם", closedAt: today() }); toast("כל הימים בוצעו – המשימה נסגרה ✓"); } }
 }
 function planTasks(b) { return tasks.filter(t => (isCtl() || canSee(t)) && planOf(t) && (!b || t.bld === b)); }
+function prepView() {
+  const open = tasks.filter(t => isOpen(t) && t.bld === PL.b && !F.view && canEdit(t) && !planOf(t));
+  const inWeek = planTasks(PL.b);
+  let h = `<p class="sub">משימות פתוחות בבצלאל ${PL.b} שעוד לא שובצו לשבוע ${dmy(PL.ws)}. לחיצה על יום משבצת את המשימה לשבוע הזה (${inWeek.length} כבר בלו"ז).</p>`;
+  const groups = {}; for (const t of open) (groups[t.zone] = groups[t.zone] || []).push(t);
+  if (!open.length) return h + '<div class="empty">כל המשימות הפתוחות כבר משובצות, או שאין משימות פתוחות.</div>';
+  return h + `<div class="mx"><table class="lzt"><thead><tr><th>משימה</th>${DS6.map((d, i) => `<th>${d}<small>${dmy(addD(PL.ws, i))}</small></th>`).join("")}</tr></thead><tbody>` +
+    Object.entries(groups).map(([z, ts]) => `<tr class="fl"><td colspan="7">${esc(z)} (${ts.length})</td></tr>` + ts.map(t => `<tr><td class="lzx">${t.sub ? `<b>${esc(subLabel(t.zone, t.sub))}</b> · ` : ""}${esc(t.title)}${t.trade ? ` <span class="trd">${esc(t.trade)}</span>` : ""}${t.week && t.week !== PL.ws ? ` <small class="sub">(שבוע ${dmy(t.week)})</small>` : ""}</td>${DS6.map((_, i) => `<td class="edc" data-pc="${t.id}|${i}"></td>`).join("")}</tr>`).join("")).join("") + `</tbody></table></div>`;
+}
+function togglePlanDay(t, i) {
+  let days = t.week === PL.ws && Array.isArray(t.days) ? [...t.days] : [false, false, false, false, false, false];
+  while (days.length < 6) days.push(false); days[i] = !days[i];
+  const any = days.some(Boolean); put({ ...t, week: any ? PL.ws : "", days: any ? days : [] });
+}
+async function carryOver() {
+  const prev = addD(PL.ws, -7), me = USER.email.toLowerCase();
+  let ck = {}; try { const s = await getDocs(query(collection(db, "gz_checks"), where("week", "==", prev))); s.docs.forEach(d => ck[d.id] = d.data()); } catch (e) {}
+  const L = tasks.filter(t => t.week === prev && isOpen(t) && t.bld === PL.b && canEdit(t));
+  const moves = L.map(t => ({ t, days: (t.days || []).map((v, i) => v && (ck[ckKey(prev, t.id, i)] || {}).s !== "done") })).filter(x => x.days.some(Boolean));
+  if (!moves.length) return toast(`אין משבוע ${dmy(prev)} משימות פתוחות שלא בוצעו`);
+  if (!confirm(`להעביר ${moves.length} משימות שלא בוצעו משבוע ${dmy(prev)} לשבוע ${dmy(PL.ws)}, באותם ימים?`)) return;
+  for (const x of moves) await put({ ...x.t, week: PL.ws, days: x.days, notes: (x.t.notes ? x.t.notes + " · " : "") + `הועבר משבוע ${dmy(prev)}` });
+  toast(`הועברו ${moves.length} משימות`);
+}
+function planAiDlg() {
+  openDlg(`<h2>✨ הכנת לו"ז מטקסט</h2><p class="sub">הדביקו או כתבו את תוכנית השבוע (למשל מסיכום ישיבה או מוואטסאפ). כל שורה/משפט יהפוך למשימה, ישובץ בגזרה, בדירה ובמקצוע, ובימים שנאמרו (א׳–ו׳). מה שלא נאמר לו יום – ייכנס בלי ימים.</p>
+  <div class="fld"><label>שבוע</label><b>${dmy(PL.ws)}–${dmy(addD(PL.ws, 5))} · בצלאל ${PL.b}</b></div>
+  <div class="fld"><textarea id="paT" style="min-height:180px" placeholder="לדוגמה:&#10;א׳-ב׳ איטום מרפסות דירות 19 ו-21 (ציקו)&#10;ג׳ אספקת מטבחים – משאית ומנוף&#10;כל השבוע תיקוני טיח בממ&quot;דים"></textarea></div>
+  <div class="act"><button class="or" id="paGo">✨ צור לו"ז</button><button id="paX">ביטול</button></div><div id="paR" class="sub"></div>`);
+  $("#paX").onclick = () => $("#dlg").close();
+  $("#paGo").onclick = async e => {
+    const lines = $("#paT").value.split(/\n+/).map(x => x.trim()).filter(x => x.length > 2); if (!lines.length) return;
+    e.target.disabled = true;
+    try {
+      const m = await import("./bridge.js?v=5");
+      const res = await m.sendToZones({ title: `לו"ז שבועי בצלאל ${PL.b}`, week: PL.ws, items: lines.map(x => ({ text: x, trade: "", blob: null, done: false, hintBld: PL.b, extra: { source: "plan-text" } })), onProgress: s => { $("#paR").textContent = s; } });
+      $("#dlg").close(); toast(`נוספו ${res.length} משימות ללו"ז`); PL.view = "week"; render();
+    } catch (x) { $("#paR").textContent = "נכשל: " + (x.message || x.code); e.target.disabled = false; }
+  };
+}
+function planShare() {
+  const L = planTasks(PL.b); if (!L.length) return toast('אין משימות בלו"ז');
+  let m = `📅 *לו"ז שבועי – בצלאל ${PL.b}* (${dmy(PL.ws)}–${dmy(addD(PL.ws, 5))})\n`;
+  DS6.forEach((d, i) => { const D = L.filter(t => t.days[i]); if (!D.length) return; m += `\n*יום ${DN6[i]} ${dmy(addD(PL.ws, i))}:*\n` + D.map(t => `• ${t.title}${t.sub ? ` (${subLabel(t.zone, t.sub)})` : ""} – ${t.zone}${t.owner ? " · " + nameOf(t.owner) : ""}`).join("\n") + "\n"; });
+  msgDlg('📤 לו"ז שבועי', m);
+}
 function vPlan() {
   const bs = isMgr() || isCtl() ? BLDS : [...new Set(vkeys().map(k => k.split("|")[0]))]; if (!bs.includes(PL.b)) PL.b = bs[0] || "3";
   const ti = PL.ws === weekOfD(new Date()) ? todayIdx() : -1; if (PL.day < 0 || PL.day > 5) PL.day = ti >= 0 ? ti : 0;
   let h = `<h1>📅 לו"ז שבועי</h1><div class="act" style="margin:4px 0 10px"><button data-panelclose>חזרה</button>${bs.length > 1 ? bs.map(x => `<button class="${x === PL.b ? "pri" : ""}" data-plb="${x}">בצלאל ${x}</button>`).join("") : ""}<button id="bellBtn">🔔 התראת בוקר</button></div>
   <div class="act" style="margin:0 0 10px;align-items:center"><button data-plw="-7">◀</button><b>שבוע ${dmy(PL.ws)}–${dmy(addD(PL.ws, 5))}</b><button data-plw="7">▶</button>${PL.ws !== weekOfD(new Date()) ? '<button data-plw="0">השבוע</button>' : ""}</div>
-  <div class="tabs mode"><button class="${PL.view === "today" ? "on" : ""}" data-plv="today">📋 דיווח יומי</button><button class="${PL.view === "week" ? "on" : ""}" data-plv="week">🗓️ טבלה שבועית</button></div>`;
+  <div class="tabs mode"><button class="${PL.view === "today" ? "on" : ""}" data-plv="today">📋 דיווח יומי</button><button class="${PL.view === "week" ? "on" : ""}" data-plv="week">🗓️ טבלה שבועית</button><button class="${PL.view === "prep" ? "on" : ""}" data-plv="prep">🧩 הכנת לו"ז</button></div>`;
+  const canPlan = !F.view && (ME.role === "mgr" || (ME.keys || []).some(k => k.startsWith(PL.b + "|")));
+  if (canPlan) h += `<div class="act" style="margin:0 0 10px"><button class="or" data-pladd="1">＋ משימה ללו"ז</button><button class="wa" data-plai="1">✨ הכנה מטקסט</button><button data-plcarry="1">↪ העבר "לא בוצע" משבוע קודם</button><button data-plshare="1">📤 וואטסאפ</button></div>`;
   const L = planTasks(PL.b);
   if (PL.view === "week") {
     const groups = {}; for (const t of L) (groups[t.trade || "ללא מקצוע"] = groups[t.trade || "ללא מקצוע"] || []).push(t);
     h += `<div class="mx"><table class="lzt"><thead><tr><th>משימה</th>${DS6.map((d, i) => `<th class="${i === ti ? "td" : ""}">${d}<small>${dmy(addD(PL.ws, i))}</small></th>`).join("")}</tr></thead><tbody>` +
-      (Object.entries(groups).map(([g, ts]) => `<tr class="fl"><td colspan="7">${esc(g)}</td></tr>` + ts.map(t => `<tr><td class="lzx"><button class="alink" data-gotot="${t.id}">${esc(t.zone)}${t.sub ? " · " + esc(subLabel(t.zone, t.sub)) : ""}</button> ${esc(t.title)}</td>${DS6.map((_, i) => { if (!t.days[i]) return "<td></td>"; const k = ckOf(t, i); return `<td class="on ${k.s === "done" ? "ok" : k.s === "not" ? "no" : k.s ? "pt" : ""}">${k.s ? RS[k.s][0] : "X"}${k.v ? `<small>${RV[k.v][0]}</small>` : ""}</td>`; }).join("")}</tr>`).join("")).join("") || `<tr><td colspan="7" class="sub">אין משימות משובצות לשבוע הזה. משבצים מכפתור 📅 שעל כל משימה.</td></tr>`) +
-      `</tbody></table></div><p class="sub">X מתוכנן · ✓ בוצע · ½ חלקי · ✕ לא בוצע · 👍/👎 אימות הבקר</p>`;
+      (Object.entries(groups).map(([g, ts]) => `<tr class="fl"><td colspan="7">${esc(g)}</td></tr>` + ts.map(t => `<tr><td class="lzx"><button class="alink" data-gotot="${t.id}">${esc(t.zone)}${t.sub ? " · " + esc(subLabel(t.zone, t.sub)) : ""}</button> ${esc(t.title)}</td>${DS6.map((_, i) => { const ed = !F.view && canEdit(t) ? ` data-pc="${t.id}|${i}" class="edc` : ' class="'; if (!t.days[i]) return `<td${ed}"></td>`; const k = ckOf(t, i); return `<td${ed} on ${k.s === "done" ? "ok" : k.s === "not" ? "no" : k.s ? "pt" : ""}">${k.s ? RS[k.s][0] : "X"}${k.v ? `<small>${RV[k.v][0]}</small>` : ""}</td>`; }).join("")}</tr>`).join("")).join("") || `<tr><td colspan="7" class="sub">אין משימות משובצות לשבוע הזה. משבצים מכפתור 📅 שעל כל משימה.</td></tr>`) +
+      `</tbody></table></div><p class="sub">X מתוכנן · ✓ בוצע · ½ חלקי · ✕ לא בוצע · 👍/👎 אימות הבקר. לחיצה על משבצת מוסיפה/מורידה יום · לחיצה על הגזרה פותחת את המשימה.</p>`;
+  } else if (PL.view === "prep") {
+    h += prepView();
   } else {
     h += `<div class="tabs subs">${DS6.map((d, i) => `<button class="${PL.day === i ? "on" : ""}" data-pld2="${i}">${d} ${dmy(addD(PL.ws, i))}${i === ti ? " · היום" : ""} <b class="cnt">${L.filter(t => t.days[i]).length}</b></button>`).join("")}</div>`;
     const D = L.filter(t => t.days[PL.day]);
@@ -729,7 +779,7 @@ async function enableBell() {
 }
 /* ---------- דיאלוגים ---------- */
 function openDlg(h) { $("#dlgb").innerHTML = h; $("#dlg").showModal(); }
-function editDlg(t, preset, fresh, onDone) {
+function editDlg(t, preset, fresh, onDone, planInit) {
   const isNew = !t || !!fresh; const myKeys = ME.role === "mgr" ? allKeys() : ME.keys;
   const [pb, pz] = (preset || myKeys[0]).split("|");
   t = t || { id: uid(), title: "", bld: pb, zone: pz, sub: F.sub && preset === F.zone ? F.sub : "", trade: F.tr && preset === F.zone ? F.tr : "", owner: ME.role === "mgr" ? "" : USER.email.toLowerCase(), priority: "רגילה", status: "פתוח", notes: "", due: "", focus: false, created: today(), closedAt: "", blockedAt: "" };
@@ -741,16 +791,24 @@ function editDlg(t, preset, fresh, onDone) {
   <div class="row2"><div class="fld"><label>אחראי</label><select id="fO"></select></div><div class="fld"><label>עדיפות</label><select id="fP">${PRI.map(p => `<option ${t.priority === p ? "selected" : ""}>${p}</option>`).join("")}</select></div></div>
   <div class="row2"><div class="fld"><label>סטטוס</label><select id="fS">${ST.map(s => `<option ${t.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></div><div class="fld"><label>יעד</label><input type="date" id="fD" value="${esc(t.due)}"></div></div>
   <div class="fld"><label>הערות שטח</label><textarea id="fN">${esc(t.notes)}</textarea></div>
+  <div class="fld"><label>📅 לו"ז שבועי</label><div class="row2"><select id="fW"></select><div class="chips" id="fDays"></div></div></div>
   <div class="act"><button class="pri" id="fSave">שמור</button><button id="fCancel">ביטול</button>${isNew ? "" : `<button id="fDel" style="color:var(--red);margin-inline-start:auto">מחק</button>`}</div>`);
   const fillZ = () => { const b = $("#fB").value; $("#fZ").innerHTML = myKeys.filter(k => k.startsWith(b + "|")).map(k => k.split("|")[1]).map(z => `<option ${t.zone === z ? "selected" : ""}>${esc(z)}</option>`).join(""); fillO(); fillS(); };
   const fillS = () => { const b = $("#fB").value, z = $("#fZ").value, L = subsOf(b, z); $("#fSubW").hidden = !L.length; $("#fSub").innerHTML = `<option value="">— כללי (כל ${esc(z)}) —</option>` + L.map(x => `<option value="${esc(x)}" ${t.sub === x ? "selected" : ""}>${esc(subLabel(z, x))}</option>`).join(""); };
   const fillO = () => { const k = K($("#fB").value, $("#fZ").value); const c = ROSTER.filter(r => r.role === "mgr" || (r.keys || []).includes(k)); const def = c.some(r => r.id === t.owner) ? t.owner : (c.find(r => r.role !== "mgr") || c[0] || {}).id; $("#fO").innerHTML = c.map(r => `<option value="${esc(r.id)}" ${def === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join(""); };
+  const ws0 = weekOfD(new Date()); let fw = (planInit && planInit.week) || t.week || "";
+  const wopts = [...new Set([fw, ws0, addD(ws0, 7), addD(ws0, 14)].filter(Boolean))];
+  let fdays = t.week === fw && Array.isArray(t.days) ? [...t.days] : [false, false, false, false, false, false];
+  const drawW = () => { $("#fW").innerHTML = `<option value="">— לא בלו"ז —</option>` + wopts.map(w => `<option value="${w}" ${w === fw ? "selected" : ""}>שבוע ${dmy(w)}</option>`).join("");
+    $("#fDays").innerHTML = fw ? DS6.map((d, i) => `<label class="dchk"><input type="checkbox" data-fd="${i}" ${fdays[i] ? "checked" : ""}> ${d} ${dmy(addD(fw, i))}</label>`).join("") : ""; };
+  drawW(); $("#fW").onchange = e => { fw = e.target.value; fdays = t.week === fw && Array.isArray(t.days) ? [...t.days] : [false, false, false, false, false, false]; drawW(); };
   fillZ(); $("#fB").onchange = fillZ; $("#fZ").onchange = () => { fillO(); fillS(); }; $("#fCancel").onclick = () => { $("#dlg").close(); if (onDone) onDone(); };
   if ($("#fDel")) $("#fDel").onclick = () => { if ($("#fDel").dataset.sure) { $("#dlg").close(); del(t.id); } else { $("#fDel").dataset.sure = 1; $("#fDel").textContent = "לחצו שוב למחיקה"; } };
   $("#fT").onblur = () => { if (!$("#fTr").value) { const c = classify($("#fT").value); if (c) $("#fTr").value = c; } };
   $("#fSave").onclick = () => { const title = $("#fT").value.trim(); if (!title) return $("#fT").focus(); const s = $("#fS").value;
     const n = { ...t, title, bld: $("#fB").value, zone: $("#fZ").value, sub: $("#fSubW").hidden ? "" : $("#fSub").value, trade: $("#fTr").value, owner: $("#fO").value || "", priority: $("#fP").value, status: s, due: $("#fD").value, notes: $("#fN").value.trim() };
     if (s === "הושלם" && t.status !== "הושלם") n.closedAt = today(); if (s !== "הושלם") n.closedAt = ""; if (s === "חסם" && t.status !== "חסם") n.blockedAt = today();
+    const dd = DS6.map((_, i) => !!(document.querySelector(`[data-fd="${i}"]`) || {}).checked); if (fw && dd.some(Boolean)) { n.week = fw; n.days = dd; } else { n.week = ""; n.days = []; }
     $("#dlg").close(); put(n); toast("נשמר"); if (onDone) onDone(); };
 }
 function msgDlg(title, text) {
@@ -801,7 +859,7 @@ async function seed() {
 }
 /* ---------- אירועים ---------- */
 document.addEventListener("click", e => {
-  const T = e.target.closest("button,[data-zone],[data-status],[data-cphoto]"); if (!T) return; const d = T.dataset;
+  const T = e.target.closest("button,[data-zone],[data-status],[data-cphoto],[data-pc]"); if (!T) return; const d = T.dataset;
   if (T.id === "logout") return signOut(auth);
   if (T.id === "admin") { F.panel = "admin"; MYPROJ = null; return render(); }
   if (T.id === "zonesBtn") { F.panel = "zones"; return render(); }
@@ -829,6 +887,11 @@ document.addEventListener("click", e => {
   if (d.plb) { PL.b = d.plb; return render(); }
   if (d.plw) { subPlan(d.plw === "0" ? weekOfD(new Date()) : addD(PL.ws, +d.plw)); PL.day = -1; return render(); }
   if (d.plv) { PL.view = d.plv; return render(); }
+  if (d.pc) { const [id, i] = d.pc.split("|"); const t = tasks.find(x => x.id === id); if (t) togglePlanDay(t, +i); return; }
+  if (d.pladd) { const k = myKeys().find(x => x.startsWith(PL.b + "|")) || myKeys()[0]; return editDlg(null, k, false, null, { week: PL.ws }); }
+  if (d.plai) return planAiDlg();
+  if (d.plcarry) return carryOver();
+  if (d.plshare) return planShare();
   if ("pld2" in d) { PL.day = +d.pld2; return render(); }
   if (d.rep) { const [id, st] = d.rep.split("|"); const t = tasks.find(x => x.id === id); const k = ckOf(t, PL.day); return writeCk(t, PL.day, { s: k.s === st ? "" : st }); }
   if (d.repn) { const t = tasks.find(x => x.id === d.repn); const k = ckOf(t, PL.day); const v = prompt("הערה לדיווח:", k.note || ""); if (v !== null) writeCk(t, PL.day, { note: v.trim() }); return; }

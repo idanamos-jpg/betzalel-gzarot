@@ -48,7 +48,7 @@ async function loadWorld(me) {
 }
 function classify(t, trades) { t = String(t || ""); for (const [re, n] of TKW) if (re.test(t) && trades.includes(n)) return n; return ""; }
 
-async function aiPlace(items, W, title) {
+async function aiPlace(items, W, title, week) {
   const [{ initializeAppCheck, ReCaptchaEnterpriseProvider }, AIM] = await Promise.all([
     import(`https://www.gstatic.com/firebasejs/${FBV}/firebase-app-check.js`), import(`https://www.gstatic.com/firebasejs/${FBV}/firebase-ai.js`)]);
   if (!checked) { try { initializeAppCheck(app, { provider: new ReCaptchaEnterpriseProvider(SITE_KEY), isTokenAutoRefreshEnabled: true }); } catch (e) {} checked = true; }
@@ -57,7 +57,8 @@ async function aiPlace(items, W, title) {
   const one = Schema.object({ properties: {
     i: Schema.integer(), title: Schema.string(), bld: Schema.enumString({ enum: blds }), zone: Schema.enumString({ enum: zones }),
     sub: Schema.string(), trade: Schema.enumString({ enum: ["none", ...W.trades] }), owner: Schema.enumString({ enum: ["none", ...Object.keys(PROFILES)] }),
-    priority: Schema.enumString({ enum: PRI }), due: Schema.string(), notes: Schema.string() }, optionalProperties: ["sub", "due", "notes"] });
+    priority: Schema.enumString({ enum: PRI }), due: Schema.string(), notes: Schema.string(),
+    days: Schema.array({ items: Schema.boolean(), description: "6 ערכים: ימים א׳–ו׳ שבהם מתבצעת העבודה" }) }, optionalProperties: ["sub", "due", "notes", "days"] });
   const d = new Date();
   const subsTxt = W.keys.map(k => { const [b, z] = k.split("|"); const L = W.subsOf(b, z); return L.length ? `${k}: ${L.join(", ")}` : ""; }).filter(Boolean).join(" ; ");
   const prompt = `אתה עוזר לניהול ביצוע בפרויקט "בצלאל 3 ו-5". קיבלת רשומות מפתק שטח (כל רשומה = משימה אחת, לפעמים עם תמונה). לכל רשומה החזר שיבוץ, עם אותו i.
@@ -68,7 +69,8 @@ async function aiPlace(items, W, title) {
 אנשים: ${Object.entries(PROFILES).map(([k, p]) => `${k}=${p.name}`).join(", ")} (owner רק אם נאמר שם במפורש, אחרת none)
 כללים: עבודה בתוך דירה → "דירות"; ספקים/אספקה/הזמנות → 'ספקים ולו"ז'; טופס 4/מכון התקנים/כיבוי אש/מעלית → "טופס 4"; לובי → "לובי ראשי"; חניון/מרתף → "מרתף -1" (אלא אם -2); חצר/גינון/פיתוח → "פיתוח".
 title: כותרת קצרה וברורה (אם הרשומה ריקה ויש תמונה – "תיעוד מצולם" + מיקום אם ידוע). priority "גבוהה" רק אם נאמר דחוף/קריטי. due רק אם נאמר מועד מפורש (YYYY-MM-DD). אל תמציא פרטים.
-הרשומות:
+${week ? `לו"ז שבועי: השבוע מתחיל ביום א׳ ${week}. days = מערך של 6 ערכים (א׳,ב׳,ג׳,ד׳,ה׳,ו׳) – true בימים שבהם נאמר שהעבודה מתבצעת ("א׳-ב׳", "יום ג׳", "כל השבוע" = א׳–ה׳). אם לא נאמר יום – כל הערכים false. אל תנחש ימים.
+` : ""}הרשומות:
 ${items.map((x, i) => `${i}) ${x.text ? x.text.replace(/\s+/g, " ") : "(ללא טקסט)"}${x.trade ? ` [מקצוע שסומן: ${x.trade}]` : ""}${x.blob ? " [יש תמונה]" : ""}${x.hintBld ? ` [בניין ${x.hintBld}]` : ""}`).join("\n")}`;
   let last;
   for (const m of AI_MODELS) {
@@ -93,13 +95,13 @@ async function shrink(blob, max = 1280) {
  * onProgress(text) – עדכון מצב לתצוגה
  * מחזיר [{ i, id, title, bld, zone, sub, trade, owner }]
  */
-export async function sendToZones({ title = "", items = [], onProgress = () => {} }) {
+export async function sendToZones({ title = "", items = [], week = "", onProgress = () => {} }) {
   onProgress("מתחבר…"); const { email, me } = await connect();
   onProgress("טוען גזרות…"); const W = await loadWorld(me);
   if (!W.keys.length) { const e = new Error("לא שויכו לך גזרות."); e.code = "no-zones"; throw e; }
   onProgress(`משבץ ${items.length} משימות עם בינה מלאכותית…`);
   let placed = [];
-  try { placed = await aiPlace(items, W, title); } catch (e) { placed = []; }
+  try { placed = await aiPlace(items, W, title, week); } catch (e) { placed = []; }
   const out = [];
   for (let i = 0; i < items.length; i++) {
     const it = items[i], p = placed.find(x => x.i === i) || {};
@@ -114,6 +116,7 @@ export async function sendToZones({ title = "", items = [], onProgress = () => {
       notes: [p.notes, it.text && p.title && it.text.trim() !== p.title ? "מהשטח: " + it.text.trim() : ""].filter(Boolean).join(" · ").slice(0, 900),
       due: /^\d{4}-\d{2}-\d{2}$/.test(p.due || "") ? p.due : "", focus: false, created: today(), updated: today(), closedAt: it.done ? today() : "", blockedAt: "",
       createdBy: email, updatedBy: email, at: Date.now() + i, photos: [], source: "notesapp", noteTitle: title, ...(it.extra || {}) };
+    if (week) { const dd = Array.isArray(p.days) ? [0, 1, 2, 3, 4, 5].map(k => !!p.days[k]) : []; if (dd.some(Boolean)) { t.week = week; t.days = dd; } }
     onProgress(`שומר ${i + 1}/${items.length}…`);
     if (it.blob) { try { const im = await shrink(it.blob); const pid = uid("p"); await setDoc(doc(db, "gz_photos", pid), { task: t.id, key, data: im.data, w: im.w, h: im.h, at: Date.now(), by: email }); t.photos.push(pid); } catch (e) { console.warn("photo", e); } }
     await setDoc(doc(db, "gz_tasks", t.id), t);
