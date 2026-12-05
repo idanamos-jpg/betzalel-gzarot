@@ -328,7 +328,7 @@ async function syncRoles(quiet) {
 /* ---------- משימה מהירה: AI משבץ לפי מה שנאמר ---------- */
 const FBV = "12.6.0";
 const SITE_KEY = "6Lds3z8uAAAAAEzfkbJHk4W-IMXm0P__ubcPpCYg"; // מפתח ציבורי (reCAPTCHA Enterprise) ל-App Check
-const AI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash", "gemini-3-flash-preview"];
+const AI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash"];
 let aiModel = null, aiCheck = false, aiErr = "";
 const DAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
 const myKeys = () => ME.role === "mgr" ? allKeys() : (ME.keys || []);

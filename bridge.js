@@ -7,7 +7,7 @@ import { firebaseConfig } from "./firebase-config.js";
 import { BLDS, ST, PRI, K, DEFZ, DEFT, TKW, PROFILES, SUPER } from "./shared.js?v=15";
 
 const FBV = "12.6.0", SITE_KEY = "6Lds3z8uAAAAAEzfkbJHk4W-IMXm0P__ubcPpCYg";
-const AI_MODELS = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3-flash"];
+const AI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash"];
 const DAYS = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"];
 const pad = n => String(n).padStart(2, "0");
 const today = () => { const d = new Date(); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
@@ -104,7 +104,7 @@ export async function sendToZones({ title = "", items = [], onProgress = () => {
   for (let i = 0; i < items.length; i++) {
     const it = items[i], p = placed.find(x => x.i === i) || {};
     let key = K(p.bld, p.zone); if (!W.keys.includes(key)) key = W.keys.find(k => k.endsWith("|" + p.zone)) || W.keys.find(k => k.startsWith(p.bld + "|")) || W.keys[0];
-    const [b, z] = key.split("|"); const subs = W.subsOf(b, z), sx = String(p.sub || "").replace(/^דירה\s*/, "").trim();
+    const [b, z] = key.split("|"); const subs = W.subsOf(b, z), am = String(it.text || "").match(/דירה\s*(\d+)/), sx = String(p.sub || (am ? am[1] : "")).replace(/^דירה\s*/, "").trim();
     const trade = it.trade || (W.trades.includes(p.trade) ? p.trade : "") || classify(it.text, W.trades);
     const owner = p.owner && p.owner !== "none" ? (W.roster.find(r => r.profile === p.owner) || {}).id : "";
     const zoneOwner = (W.roster.find(r => r.role !== "mgr" && r.profile !== "asad" && (r.keys || []).includes(key)) || {}).id;
