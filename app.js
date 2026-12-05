@@ -249,19 +249,62 @@ async function setAptCell(b, tid, a) {
 /* ---------- מסך משתמשים (מנהלים) ---------- */
 function vAdmin() {
   let h = `<h1>משתמשים והרשאות</h1><div class="act" style="margin:4px 0 14px"><button data-panelclose>חזרה</button></div>
-  <div class="note">משייכים כאן את האימייל של העובד לתפקיד, ושולחים לו את הקישור. הוא נכנס עם Google או עם קישור למייל – באותו אימייל. אין סיסמאות.</div>
-  <div class="row2"><div class="fld"><label>אימייל</label><input id="aE" type="email" dir="ltr" placeholder="roi@example.com"></div><div class="fld"><label>תפקיד</label><select id="aP">${Object.entries(PROFILES).map(([k, p]) => `<option value="${k}">${esc(p.name)} – ${esc(p.title)}</option>`).join("")}</select></div></div>
-  <div class="act"><button class="pri" id="aAdd">שייך / עדכן</button></div>
+  <div class="note">מוסיפים עובד לפי האימייל שלו ושולחים לו את הקישור. הוא נכנס עם Google או עם קישור למייל – באותו אימייל. אין סיסמאות. לחיצה על "✏️ הרשאות" ליד כל משתמש פותחת: תפקיד, גזרות, בקר לו"ז והרשאה בסטטוס דירות.</div>
+  <div class="row2"><div class="fld"><label>אימייל</label><input id="aE" type="email" dir="ltr" placeholder="roi@example.com"></div><div class="fld"><label>תבנית (לא חובה)</label><select id="aP"><option value="">— משתמש חדש —</option>${Object.entries(PROFILES).map(([k, p]) => `<option value="${k}">${esc(p.name)} – ${esc(p.title)}</option>`).join("")}</select></div></div>
+  <div class="act"><button class="pri" id="aAdd">＋ הוסף משתמש</button></div>
   <h2>קישור ל"סטטוס דירות"</h2><div class="note">בוחרים לכל בניין את הפרויקט שלו באפליקציית סטטוס דירות. אחר כך "סנכרון הרשאות": מנהלים יקבלו ניהול, אחראי הדירות בבניין שלהם יקבלו עריכה, וכל השאר צפייה.</div>
   <div class="row2">${BLDS.map(b => `<div class="fld"><label>בצלאל ${b}</label><select data-link="${b}"><option value="">— לא מקושר —</option>${(MYPROJ || []).map(x => `<option value="${esc(x.id)}" ${LINKS[b] === x.id ? "selected" : ""}>${esc(x.name)}</option>`).join("")}${LINKS[b] && !(MYPROJ || []).some(x => x.id === LINKS[b]) ? `<option value="${esc(LINKS[b])}" selected>${esc(LINKS[b])}</option>` : ""}</select></div>`).join("")}</div>
   ${MYPROJ === null ? '<p class="sub">טוען פרויקטים…</p>' : ""}<div class="act"><button class="or" id="aSync">סנכרון הרשאות</button></div>
   <h2>משויכים (${ROSTER.length})</h2>`;
-  h += ROSTER.map(r => `<div class="task"><div class="head"><div><div class="t">${esc(r.name)} <span class="sub">· ${esc(r.title)}</span></div><div class="meta" dir="ltr" style="text-align:right">${esc(r.id)}</div></div><span class="st ${r.role === "mgr" ? "s1" : "s0"}">${r.role === "mgr" ? "מנהל" : "גזרה"}${r.ctl ? ' · בקר לו"ז' : ""}</span></div><div class="acts"><button data-ctl="${esc(r.id)}">${r.ctl ? '✓ בקר לו"ז – הסר' : '＋ הגדר כבקר לו"ז'}</button></div>${r.id !== USER.email.toLowerCase() ? `<div class="acts"><button data-unassign="${esc(r.id)}" style="color:var(--red)">הסר שיוך</button></div>` : ""}</div>`).join("");
+  h += ROSTER.slice().sort((a, b) => (a.role === "mgr" ? 0 : 1) - (b.role === "mgr" ? 0 : 1) || (a.name || "").localeCompare(b.name || "", "he")).map(r => { const ks = r.keys || [];
+    const zs = r.role === "mgr" ? "כל הגזרות" : ks.length ? ks.map(kLab).join(" · ") : "⚠️ אין גזרות";
+    const ap = BLDS.map(b => { const p = LINKS[b] && PROJ[LINKS[b]], x = p && (p.roles || {})[r.id]; return p ? `ב${b}: ${x ? APR[x.role] || x.role : "ללא"}` : ""; }).filter(Boolean).join(" · ");
+    return `<div class="task"><div class="head"><div><div class="t">${esc(r.name || r.id)} <span class="sub">· ${esc(r.title || "")}</span></div><div class="meta" dir="ltr" style="text-align:right">${esc(r.id)}</div></div><span class="st ${r.role === "mgr" ? "s1" : "s0"}">${r.role === "mgr" ? "מנהל" : "אחראי גזרה"}${r.ctl ? ' · בקר לו"ז' : ""}</span></div>
+    <div class="sub" style="margin:4px 0">🗂 ${esc(zs)}</div>${ap ? `<div class="sub">🏢 סטטוס דירות – ${esc(ap)}</div>` : ""}
+    <div class="acts"><button class="pri" data-uedit="${esc(r.id)}">✏️ הרשאות</button>${r.id !== USER.email.toLowerCase() ? `<button data-unassign="${esc(r.id)}" style="color:var(--red)">הסר משתמש</button>` : ""}</div></div>`; }).join("");
   $("#main").innerHTML = h; if (MYPROJ === null) loadMyProjects();
   $("#aSync").onclick = e => { e.target.disabled = true; syncRoles().finally(() => { e.target.disabled = false; }); };
-  $("#aAdd").onclick = async () => { const em = $("#aE").value.trim().toLowerCase(); if (!/^\S+@\S+\.\S+$/.test(em)) return toast("אימייל לא תקין"); const p = PROFILES[$("#aP").value];
-    const pk = $("#aP").value, mate = ROSTER.find(r => r.profile === pk && r.id !== em), old = ROSTER.find(r => r.id === em && r.profile === pk);
-    try { await setDoc(doc(db, "gz_roster", em), { ...p, profile: pk, keys: (old || mate || p).keys || p.keys }); toast("שויך"); $("#aE").value = ""; setTimeout(() => syncRoles(true), 1500); } catch (e) { toast("אין הרשאה"); } };
+  $("#aAdd").onclick = async () => { const em = $("#aE").value.trim().toLowerCase(); if (!/^\S+@\S+\.\S+$/.test(em)) return toast("אימייל לא תקין");
+    const pk = $("#aP").value, old = ROSTER.find(r => r.id === em);
+    if (old && !pk) return userDlg(em);
+    let data;
+    if (pk) { const p = PROFILES[pk], mate = ROSTER.find(r => r.profile === pk && r.id !== em); data = { ...p, profile: pk, keys: ((old && old.profile === pk ? old : mate) || p).keys || p.keys || [] }; }
+    else data = { name: em.split("@")[0], title: "", role: "zone", keys: [], profile: "u:" + em };
+    try { await setDoc(doc(db, "gz_roster", em), data); $("#aE").value = ""; toast("נוסף – עכשיו מגדירים הרשאות"); setTimeout(() => userDlg(em, data), 300); } catch (e) { toast("אין הרשאה"); } };
+}
+const APR = { admin: "מנהל", editor: "עריכה", viewer: "צפייה" };
+const autoAp = (b, role, keys) => role === "mgr" ? "admin" : keys.includes(K(b, "דירות")) ? "editor" : keys.some(k => k.startsWith(b + "|")) ? "viewer" : "none";
+const kLab = k => { const [b, z] = k.split("|"); return "ב" + b + " " + z; };
+function userDlg(em, seed) {
+  const r = { ...(ROSTER.find(x => x.id === em) || seed || { id: em }) }, ks = new Set(r.keys || []), self = em === USER.email.toLowerCase(), sup = SUPER.includes(em);
+  const linked = BLDS.filter(b => LINKS[b] && PROJ[LINKS[b]]);
+  openDlg(`<h2>הרשאות – ${esc(r.name || em)}</h2><div class="meta" dir="ltr" style="text-align:right">${esc(em)}</div>
+  <div class="row2"><div class="fld"><label>שם</label><input id="uN" value="${esc(r.name || "")}"></div><div class="fld"><label>תפקיד / תיאור</label><input id="uT" value="${esc(r.title || "")}" placeholder="למשל: מנהל עבודה"></div></div>
+  <div class="fld"><label>רמת הרשאה</label><select id="uR" ${self || sup ? "disabled" : ""}><option value="zone" ${r.role !== "mgr" ? "selected" : ""}>אחראי גזרה – רואה ועורך רק את הגזרות המסומנות</option><option value="mgr" ${r.role === "mgr" ? "selected" : ""}>מנהל – רואה ועורך הכל, כולל משתמשים והגדרות</option></select>${self ? '<div class="sub">אי אפשר לשנות את רמת ההרשאה של עצמך.</div>' : ""}</div>
+  <label class="dchk"><input type="checkbox" id="uC" ${r.ctl ? "checked" : ""}> בקר לו"ז – רואה את כל המשימות ומאשר דיווחים</label>
+  <div id="uZ"><div class="ulab" style="margin-top:10px">גזרות באחריותו</div>${BLDS.map(b => `<div class="sub" style="margin-top:6px"><b>בצלאל ${b}</b> <button class="sm" data-uall="${b}">סמן הכל</button></div><div>${zonesOf(b).map(z => { const k = K(b, z); return `<label class="dchk"><input type="checkbox" data-uk="${esc(k)}" ${ks.has(k) ? "checked" : ""}> ${esc(z)}</label>`; }).join("")}</div>`).join("")}</div>
+  ${linked.length ? `<div class="ulab" style="margin-top:10px">סטטוס דירות</div>${linked.map(b => { const p = PROJ[LINKS[b]], cur = (p.roles || {})[em], own = p.owner && p.owner === em, cv = cur ? cur.role : "none", sv = cv === autoAp(b, r.role, [...ks]) ? "auto" : cv;
+    return `<div class="fld"><label>בצלאל ${b}${cur ? ` <span class="sub">(כרגע: ${APR[cur.role] || cur.role})</span>` : ""}</label><select data-uap="${b}" ${own ? "disabled" : ""}>${[["auto", "אוטומטי לפי הגזרות"], ["admin", "מנהל"], ["editor", "עריכה"], ["viewer", "צפייה בלבד"], ["none", "ללא גישה"]].map(([v, l]) => `<option value="${v}" ${v === sv ? "selected" : ""}>${l}</option>`).join("")}</select>${own ? '<div class="sub">בעלים של הפרויקט – תמיד מנהל.</div>' : ""}</div>`; }).join("")}
+  <div class="sub">"אוטומטי": מנהל ← מנהל, מי שאחראי על "דירות" בבניין ← עריכה, אחראי על גזרה אחרת בבניין ← צפייה.</div>` : ""}
+  <div class="act" style="margin-top:12px"><button class="pri" id="uS">שמור</button><button onclick="document.getElementById('dlg').close()">ביטול</button></div>`);
+  const sync = () => { $("#uZ").style.opacity = $("#uR").value === "mgr" ? .45 : 1; }; $("#uR").onchange = sync; sync();
+  $("#dlgb").querySelectorAll("[data-uall]").forEach(bt => bt.onclick = () => { const b = bt.dataset.uall, cbs = [...$("#dlgb").querySelectorAll("[data-uk]")].filter(c => c.dataset.uk.startsWith(b + "|")), on = !cbs.every(c => c.checked); cbs.forEach(c => c.checked = on); });
+  $("#uS").onclick = async e => { e.target.disabled = true;
+    const role = sup ? "mgr" : $("#uR").value, keys = [...$("#dlgb").querySelectorAll("[data-uk]:checked")].map(c => c.dataset.uk);
+    const upd = { name: $("#uN").value.trim() || em.split("@")[0], title: $("#uT").value.trim(), role, keys, ctl: $("#uC").checked };
+    try {
+      const grp = samePerson(em).map(x => x.id); if (!grp.includes(em)) grp.push(em);
+      for (const id of grp) await setDoc(doc(db, "gz_roster", id), upd, { merge: true });
+      const fails = [];
+      for (const sel of $("#dlgb").querySelectorAll("[data-uap]:not([disabled])")) {
+        const b = sel.dataset.uap, pid = LINKS[b], p = PROJ[pid]; if (!p) continue;
+        const want = sel.value === "auto" ? autoAp(b, role, keys) : sel.value;
+        const roles = { ...(p.roles || {}) };
+        for (const id of grp) { if (p.owner === id) continue; if (want === "none") delete roles[id]; else roles[id] = { role: want, name: upd.name, trades: (roles[id] && roles[id].trades) || [] }; }
+        try { await updateDoc(doc(db, "projects", pid), { roles, memberEmails: Object.keys(roles) }); } catch (x) { fails.push(b); }
+      }
+      $("#dlg").close(); toast(fails.length ? "נשמר. סטטוס דירות בבצלאל " + fails.join(", ") + " – אין הרשאה לעדכן" : "ההרשאות נשמרו");
+    } catch (x) { e.target.disabled = false; toast("אין הרשאה"); } };
 }
 
 /* ---------- סטטוס דירות (נתונים משותפים עם אפליקציית status-dirot) ---------- */
@@ -906,6 +949,7 @@ document.addEventListener("click", e => {
   if (d.block) { put({ ...tasks.find(x => x.id === d.block), status: "חסם", blockedAt: today() }); return toast("⛔ עלה לאמיל"); }
   if (d.focus) { const t = tasks.find(x => x.id === d.focus); return put({ ...t, focus: !t.focus }); }
   if (d.ctl) { const r = ROSTER.find(x => x.id === d.ctl); return (async () => { for (const x of samePerson(d.ctl)) await updateDoc(doc(db, "gz_roster", x.id), { ctl: !r.ctl }).catch(() => toast("אין הרשאה")); })(); }
+  if (d.uedit) return userDlg(d.uedit);
   if (d.unassign) { if (T.dataset.sure) return deleteDoc(doc(db, "gz_roster", d.unassign)).catch(() => toast("אין הרשאה")); T.dataset.sure = 1; T.textContent = "לחצו שוב לאישור"; }
 });
 document.addEventListener("change", async e => { const lb = e.target.dataset && e.target.dataset.link;
