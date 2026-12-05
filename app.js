@@ -43,7 +43,7 @@ if (configured) {
 }
 
 let USER = null, ME = null, ROSTER = [], tasks = [], unsub = [], F = { zone: "", panel: "", view: "", trade: "" };
-let LINKS = {}, PROJ = {}, CELLS = {}, PERR = {}, aptUnsub = [], MYPROJ = null, loginMsg = "";
+let RULES_ERR = false, LINKS = {}, PROJ = {}, CELLS = {}, PERR = {}, aptUnsub = [], MYPROJ = null, loginMsg = "";
 const isMgr = () => ME && ME.role === "mgr" && !F.view;
 const viewer = () => F.view ? ROSTER.find(r => r.id === F.view) : ME;
 const vkeys = () => (viewer() || {}).keys || [];
@@ -107,7 +107,8 @@ function vLogin() {
     try { await sendSignInLinkToEmail(auth, em, { url: location.origin + location.pathname, handleCodeInApp: true }); try { localStorage.setItem("bstat-em", em); } catch (x) {} loginMsg = `נשלח קישור ל-${em}. פתחו את המייל באותו מכשיר ולחצו על הקישור (בדקו גם בספאם).`; render(); }
     catch (err) { toast("השליחה נכשלה – בדקו את האימייל"); } };
 }
-function vPending() { $("#main").innerHTML = `<h1>ממתין לשיוך</h1><div class="note">נכנסתם כ-<b dir="ltr">${esc(USER.email)}</b>, אבל עדיין לא שויכתם לגזרה. בקשו מעידן לשייך את האימייל הזה במסך "משתמשים" (חייב להיות אותו אימייל שאיתו נכנסתם).</div><div class="act"><button id="logout2">יציאה</button></div>`; $("#logout2").onclick = () => signOut(auth); }
+function vPending() { if (RULES_ERR) { $("#main").innerHTML = `<h1>חסרים כללי אבטחה</h1><div class="note">השרת חוסם את הגישה כי בלוק הכללים של הגזרות עוד לא הודבק ב-Firebase (פרויקט status-dirot › Firestore › Rules). אחרי שמדביקים ולוחצים Publish – מרעננים את הדף.</div><div class="act"><button onclick="location.reload()">רענון</button></div>`; return; }
+  $("#main").innerHTML = `<h1>ממתין לשיוך</h1><div class="note">נכנסתם כ-<b dir="ltr">${esc(USER.email)}</b>, אבל עדיין לא שויכתם לגזרה. בקשו מעידן לשייך את האימייל הזה במסך "משתמשים" (חייב להיות אותו אימייל שאיתו נכנסתם).</div><div class="act"><button id="logout2">יציאה</button></div>`; $("#logout2").onclick = () => signOut(auth); }
 function kpis(L) { const o = L.filter(isOpen); return `<div class="kpis"><div class="kpi"><b>${o.length}</b><span>משימות פתוחות</span></div><div class="kpi red"><b>${L.filter(t => t.status === "חסם").length}</b><span>חסמים לאמיל</span></div><div class="kpi or"><b>${o.filter(t => t.focus).length}</b><span>משימות מוקד</span></div><div class="kpi"><b>${L.filter(t => t.closedAt === today()).length}</b><span>הושלמו היום</span></div></div>`; }
 function ownerFor(b, z) { const r = ROSTER.find(r => r.role !== "mgr" && r.profile !== "asad" && (r.keys || []).includes(K(b, z))); return r ? r.name : "—"; }
 function aptRow(b) { const p = PROJ[LINKS[b]]; let t = "";
@@ -331,6 +332,6 @@ else {
       else ME = null;
       if (ME && !had) { const keep = unsub.shift(); subscribe(); unsub.unshift(keep); }
       render();
-    }, e => { console.warn(e); render(); }));
+    }, e => { console.warn(e); RULES_ERR = e.code === "permission-denied"; render(); }));
   });
 }
