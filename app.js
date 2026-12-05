@@ -364,9 +364,9 @@ async function aiReady(name) {
   const item = Schema.object({ properties: {
     title: Schema.string({ description: "כותרת קצרה וברורה של המשימה בעברית, כולל מספר דירה אם נאמר" }),
     bld: Schema.enumString({ enum: blds }), zone: Schema.enumString({ enum: zones }),
-    owner: Schema.enumString({ enum: ["", ...Object.keys(PROFILES)] }),
+    owner: Schema.enumString({ enum: ["none", ...Object.keys(PROFILES)] }),
     priority: Schema.enumString({ enum: PRI }), status: Schema.enumString({ enum: ["פתוח", "בטיפול", "חסם"] }),
-    trade: Schema.enumString({ enum: ["", ...tradesList()] }),
+    trade: Schema.enumString({ enum: ["none", ...tradesList()] }),
     sub: Schema.string({ description: "תת-גזרה: בדירות – מספר הדירה בלבד (למשל 12); בגזרה אחרת – אחת מתתי-הגזרות שלה; אחרת ריק" }),
     due: Schema.string({ description: "YYYY-MM-DD או ריק" }), notes: Schema.string(), focus: Schema.boolean() },
     optionalProperties: ["owner", "trade", "sub", "due", "notes", "focus"] });
@@ -388,7 +388,7 @@ function aiPrompt(text) {
 - טופס 4, מכון התקנים, כיבוי אש, מעלית, יועצים, אישורים, ביקורות → "טופס 4".
 - לובי כניסה → "לובי ראשי". חניון/מרתף → "מרתף -1" אלא אם נאמר מינוס 2. חצר, גינון, שבילים, גדרות, פיתוח → "פיתוח".
 - בניין: לפי מה שנאמר ("בצלאל 5", "בבניין 5"). אם לא נאמר – בצלאל 3, אלא אם למשתמש יש גזרות רק בבניין אחר.
-- owner: רק אם נאמר שם במפורש (למשל "שרועי יטפל", "לאמיל"). אחרת השאר ריק.
+- owner: רק אם נאמר שם במפורש (למשל "שרועי יטפל", "לאמיל"). אחרת "none".
 - priority: "גבוהה" אם נאמר דחוף/היום/קריטי/בהקדם; "נמוכה" אם נאמר לא דחוף; אחרת "רגילה".
 - status: "חסם" אם המשימה תקועה וממתינה להחלטה/גורם אחר, או נאמר "חסם"/"להעלות לאמיל"; "בטיפול" אם נאמר שכבר מטפלים; אחרת "פתוח".
 - due: רק אם נאמר מועד מפורש (מחר, יום ראשון, 10.12). חשב תאריך מדויק לפי היום. אם אין מועד או שהוא לא חד-משמעי – השאר ריק. אל תמציא תאריכים.
@@ -419,7 +419,7 @@ function normTask(x) {
   const ks = myKeys(); let key = K(x.bld, x.zone); let moved = false;
   if (!ks.includes(key)) { const alt = ks.find(k => k.endsWith("|" + x.zone)) || ks.find(k => k.startsWith(x.bld + "|")) || ks[0]; key = alt; moved = true; }
   const [b, z] = key.split("|");
-  const byProf = x.owner && ROSTER.find(r => r.profile === x.owner);
+  const byProf = x.owner && x.owner !== "none" && ROSTER.find(r => r.profile === x.owner);
   const zoneOwner = ROSTER.find(r => r.role !== "mgr" && r.profile !== "asad" && (r.keys || []).includes(key));
   const due = /^\d{4}-\d{2}-\d{2}$/.test(x.due || "") ? x.due : "";
   const subs = subsOf(b, z); const sx = String(x.sub || "").replace(/^דירה\s*/, "").trim(); const sub = subs.includes(sx) ? sx : "";
