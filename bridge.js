@@ -69,7 +69,7 @@ async function aiPlace(items, W, title) {
 כללים: עבודה בתוך דירה → "דירות"; ספקים/אספקה/הזמנות → 'ספקים ולו"ז'; טופס 4/מכון התקנים/כיבוי אש/מעלית → "טופס 4"; לובי → "לובי ראשי"; חניון/מרתף → "מרתף -1" (אלא אם -2); חצר/גינון/פיתוח → "פיתוח".
 title: כותרת קצרה וברורה (אם הרשומה ריקה ויש תמונה – "תיעוד מצולם" + מיקום אם ידוע). priority "גבוהה" רק אם נאמר דחוף/קריטי. due רק אם נאמר מועד מפורש (YYYY-MM-DD). אל תמציא פרטים.
 הרשומות:
-${items.map((x, i) => `${i}) ${x.text ? x.text.replace(/\s+/g, " ") : "(ללא טקסט)"}${x.trade ? ` [מקצוע שסומן: ${x.trade}]` : ""}${x.blob ? " [יש תמונה]" : ""}`).join("\n")}`;
+${items.map((x, i) => `${i}) ${x.text ? x.text.replace(/\s+/g, " ") : "(ללא טקסט)"}${x.trade ? ` [מקצוע שסומן: ${x.trade}]` : ""}${x.blob ? " [יש תמונה]" : ""}${x.hintBld ? ` [בניין ${x.hintBld}]` : ""}`).join("\n")}`;
   let last;
   for (const m of AI_MODELS) {
     try { const model = getGenerativeModel(getAI(app, { backend: new GoogleAIBackend() }), { model: m, generationConfig: { responseMimeType: "application/json", responseSchema: Schema.object({ properties: { items: Schema.array({ items: one }) } }), temperature: 0.1 } });
@@ -103,6 +103,7 @@ export async function sendToZones({ title = "", items = [], onProgress = () => {
   const out = [];
   for (let i = 0; i < items.length; i++) {
     const it = items[i], p = placed.find(x => x.i === i) || {};
+    if (it.hintBld && p.bld !== it.hintBld) p.bld = it.hintBld;
     let key = K(p.bld, p.zone); if (!W.keys.includes(key)) key = W.keys.find(k => k.endsWith("|" + p.zone)) || W.keys.find(k => k.startsWith(p.bld + "|")) || W.keys[0];
     const [b, z] = key.split("|"); const subs = W.subsOf(b, z), am = String(it.text || "").match(/דירה\s*(\d+)/), sx = String(p.sub || (am ? am[1] : "")).replace(/^דירה\s*/, "").trim();
     const trade = it.trade || (W.trades.includes(p.trade) ? p.trade : "") || classify(it.text, W.trades);
@@ -112,7 +113,7 @@ export async function sendToZones({ title = "", items = [], onProgress = () => {
       owner: owner || zoneOwner || (me.role === "mgr" ? "" : email), priority: PRI.includes(p.priority) ? p.priority : "רגילה", status: it.done ? "הושלם" : "פתוח",
       notes: [p.notes, it.text && p.title && it.text.trim() !== p.title ? "מהשטח: " + it.text.trim() : ""].filter(Boolean).join(" · ").slice(0, 900),
       due: /^\d{4}-\d{2}-\d{2}$/.test(p.due || "") ? p.due : "", focus: false, created: today(), updated: today(), closedAt: it.done ? today() : "", blockedAt: "",
-      createdBy: email, updatedBy: email, at: Date.now() + i, photos: [], source: "notesapp", noteTitle: title };
+      createdBy: email, updatedBy: email, at: Date.now() + i, photos: [], source: "notesapp", noteTitle: title, ...(it.extra || {}) };
     onProgress(`שומר ${i + 1}/${items.length}…`);
     if (it.blob) { try { const im = await shrink(it.blob); const pid = uid("p"); await setDoc(doc(db, "gz_photos", pid), { task: t.id, key, data: im.data, w: im.w, h: im.h, at: Date.now(), by: email }); t.photos.push(pid); } catch (e) { console.warn("photo", e); } }
     await setDoc(doc(db, "gz_tasks", t.id), t);
