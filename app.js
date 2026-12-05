@@ -76,13 +76,22 @@ function subscribe() {
   unsub.push(onSnapshot(doc(db, "gz_meta", "main"), s => { const md = s.exists() ? s.data() : {}; LINKS = md.links || {}; STRUCT = md.zones || {}; subApts(); render(); }, e => console.warn(e)));
   subTasks();
 }
-let taskUnsub = null, taskSig = "";
+let taskUnsub = null, taskSig = "", migrated = false;
+async function migrateSubs() {
+  if (migrated || !ME || ME.role !== "mgr") return;
+  const todo = tasks.filter(t => isApt(t.zone) && !t.sub && aptList(t.bld).length).map(t => { const m = String(t.title).match(/דירה\s*(\d+)/); return m && aptList(t.bld).includes(m[1]) ? [t, m[1]] : null; }).filter(Boolean);
+  if (!tasks.length || !Object.keys(PROJ).length) return; migrated = true;
+  for (const [t, a] of todo) await updateDoc(doc(db, "gz_tasks", t.id), { sub: a }).catch(e => console.warn(e));
+}
 function subTasks() {
   const keys = ME.role === "mgr" ? null : (ME.keys || []).slice(0, 30); const sig = keys ? keys.join(",") : "*";
   if (sig === taskSig && taskUnsub) return; if (taskUnsub) taskUnsub(); taskSig = sig;
   if (keys && !keys.length) { tasks = []; taskUnsub = () => {}; return; }
-  const q = keys ? query(collection(db, "gz_tasks"), where("key", "in", keys)) : collection(db, "gz_tasks");
-  taskUnsub = onSnapshot(q, s => { tasks = s.docs.map(d => ({ ...d.data(), id: d.id })); if (!$("#dlg").open) render(); }, e => { toast("שגיאת הרשאות: " + e.code); });
+  const onErr = e => toast("שגיאת הרשאות: " + e.code), redraw = () => { if (!$("#dlg").open) render(); };
+  if (!keys) { taskUnsub = onSnapshot(collection(db, "gz_tasks"), s => { tasks = s.docs.map(d => ({ ...d.data(), id: d.id })); migrateSubs(); redraw(); }, onErr); return; }
+  const parts = {}; // מאזין נפרד לכל גזרה – תואם לכללי האבטחה
+  const us = keys.map(k => onSnapshot(query(collection(db, "gz_tasks"), where("key", "==", k)), s => { parts[k] = s.docs.map(d => ({ ...d.data(), id: d.id })); tasks = Object.values(parts).flat(); redraw(); }, onErr));
+  taskUnsub = () => us.forEach(u => u());
 }
 
 /* ---------- תצוגה ---------- */
@@ -149,6 +158,7 @@ function vMgr() {
 }
 function vZone(L) {
   const v = viewer(); const ks = v.keys || []; if (!ks.includes(F.zone)) { F.zone = ks[0] || ""; F.sub = ""; }
+  if (!ks.length) { $("#main").innerHTML = `<h1>${esc(v.name)}</h1><div class="note">עדיין לא שויכו ${F.view ? "לו" : "לך"} גזרות. ${F.view ? 'משייכים במסך "גזרות ואחראים".' : "בקשו מעידן לשייך."}</div>`; return; }
   const multiB = new Set(ks.map(k => k.split("|")[0])).size > 1;
   let h = (F.view ? `<div class="note">מצב צפייה: כך ${esc(v.name)} רואה את האפליקציה. עריכה כבויה.</div>` : "") + `<h1>${esc(v.name)} – ${esc(v.title)}</h1><p class="sub">${esc(v.desc)}</p>` + kpis(L);
   const bs = [...new Set(ks.map(k => k.split("|")[0]))];
@@ -187,6 +197,7 @@ function teamBox() {
     return `<div class="tm ${rs.length ? "" : "miss"}"><div><b>${esc(p.name)}</b> <span class="sub">${esc(p.title)}</span><div class="meta">${rs.length ? esc(zones) : "⚠️ לא שויך אימייל – לא יכול להיכנס"}</div></div><div class="n">${open}</div><button data-viewas="${esc(rs[0] ? rs[0].id : "p:" + k)}">צפה</button></div>`; }).join("");
   return `<h2>הצוות <span class="sub">(משימות פתוחות לכל אחד)</span></h2><div class="team">${rows}</div>`;
 }
+const samePerson = em => { const r = ROSTER.find(x => x.id === em); return r ? ROSTER.filter(x => x.profile === r.profile && x.name === r.name) : [{ id: em }]; };
 async function setZones(b, list) { try { await setDoc(doc(db, "gz_meta", "main"), { zones: { [b]: list } }, { merge: true }); } catch (e) { toast("אין הרשאה"); } }
 const zlist = b => (STRUCT[b] && STRUCT[b].length) ? STRUCT[b].map(z => ({ n: z.n, subs: z.subs || [] })) : DEFZ[b].map(n => ({ n, subs: [] }));
 function vZones() {
@@ -211,7 +222,7 @@ async function zAct(d, T) {
   if (d.znew) { const b = d.znew, n = $("#nz" + b).value.trim(); if (!n || n.includes("|")) return toast("שם לא תקין"); const L = zlist(b); if (L.some(z => z.n === n)) return toast("כבר קיימת"); L.push({ n, subs: [] }); await setZones(b, L); return toast("נוספה גזרה"); }
   if (d.zsave) { const [b, n] = d.zsave.split("|"); const v = document.querySelector(`[data-zsubs="${CSS.escape(d.zsave)}"]`).value; const L = zlist(b); const z = L.find(x => x.n === n); z.subs = [...new Set(v.split(/[,،\n]/).map(x => x.trim()).filter(Boolean))]; await setZones(b, L); return toast("נשמר"); }
   if (d.zdel) { if (!T.dataset.sure) { T.dataset.sure = 1; T.textContent = "לחצו שוב למחיקה"; return; } const [b, n] = d.zdel.split("|"); await setZones(b, zlist(b).filter(z => z.n !== n)); for (const r of ROSTER.filter(r => (r.keys || []).includes(d.zdel))) await updateDoc(doc(db, "gz_roster", r.id), { keys: arrayRemove(d.zdel) }).catch(() => {}); return toast("נמחקה"); }
-  if (d.zrm) { const [em, key] = d.zrm.split("§"); try { await updateDoc(doc(db, "gz_roster", em), { keys: arrayRemove(key) }); toast("הוסר"); } catch (e) { toast("אין הרשאה"); } return; }
+  if (d.zrm) { const [em, key] = d.zrm.split("§"); try { for (const r of samePerson(em)) await updateDoc(doc(db, "gz_roster", r.id), { keys: arrayRemove(key) }); toast("הוסר"); } catch (e) { toast("אין הרשאה"); } return; }
 }
 async function setAptCell(b, tid, a) {
   const p = PROJ[LINKS[b]], t = p && (p.trades || []).find(x => x.id === tid); if (!t || !aptCanEdit(p, t)) return;
@@ -234,7 +245,8 @@ function vAdmin() {
   $("#main").innerHTML = h; if (MYPROJ === null) loadMyProjects();
   $("#aSync").onclick = e => { e.target.disabled = true; syncRoles().finally(() => { e.target.disabled = false; }); };
   $("#aAdd").onclick = async () => { const em = $("#aE").value.trim().toLowerCase(); if (!/^\S+@\S+\.\S+$/.test(em)) return toast("אימייל לא תקין"); const p = PROFILES[$("#aP").value];
-    try { await setDoc(doc(db, "gz_roster", em), { ...p, profile: $("#aP").value }); toast("שויך"); $("#aE").value = ""; } catch (e) { toast("אין הרשאה"); } };
+    const pk = $("#aP").value, mate = ROSTER.find(r => r.profile === pk && r.id !== em), old = ROSTER.find(r => r.id === em && r.profile === pk);
+    try { await setDoc(doc(db, "gz_roster", em), { ...p, profile: pk, keys: (old || mate || p).keys || p.keys }); toast("שויך"); $("#aE").value = ""; setTimeout(() => syncRoles(true), 1500); } catch (e) { toast("אין הרשאה"); } };
 }
 
 /* ---------- סטטוס דירות (נתונים משותפים עם אפליקציית status-dirot) ---------- */
@@ -242,7 +254,7 @@ function subApts() {
   aptUnsub.forEach(u => u()); aptUnsub = [];
   for (const [b, pid] of Object.entries(LINKS)) {
     if (!pid) continue;
-    aptUnsub.push(onSnapshot(doc(db, "projects", pid), s => { PROJ[pid] = s.exists() ? { id: pid, ...s.data() } : null; delete PERR[pid]; render(); }, e => { PERR[pid] = e.code || "error"; render(); }));
+    aptUnsub.push(onSnapshot(doc(db, "projects", pid), s => { PROJ[pid] = s.exists() ? { id: pid, ...s.data() } : null; delete PERR[pid]; migrateSubs(); render(); }, e => { PERR[pid] = e.code || "error"; render(); }));
     aptUnsub.push(onSnapshot(collection(db, "projects", pid, "cells"), s => { const n = {}; for (const d of s.docs) { const x = d.data(); if (x && x.pid != null) n[cid(x.pid, x.tid, x.apt)] = x; } CELLS[pid] = n; render(); }, e => { PERR[pid] = e.code || "error"; render(); }));
   }
 }
@@ -282,7 +294,7 @@ async function loadMyProjects() {
   try { const s = await getDocs(query(collection(db, "projects"), where("memberEmails", "array-contains", USER.email.toLowerCase()))); MYPROJ = s.docs.map(d => ({ id: d.id, name: d.data().name || d.id })); } catch (e) { MYPROJ = []; toast("לא נטענו פרויקטים: " + (e.code || "")); }
   if (F.panel === "admin") render();
 }
-async function syncRoles() {
+async function syncRoles(quiet) {
   let n = 0;
   for (const b of BLDS) {
     const pid = LINKS[b], p = pid && PROJ[pid]; if (!p) continue;
@@ -293,9 +305,10 @@ async function syncRoles() {
       if (!want) continue; const cur = roles[em];
       if (!cur || rk[want] > (rk[cur.role] ?? -1)) { roles[em] = { role: want, name: r.name || "", trades: [] }; n++; }
     }
-    try { await updateDoc(doc(db, "projects", pid), { roles, memberEmails: Object.keys(roles) }); } catch (e) { toast("אין הרשאה לעדכן את פרויקט בצלאל " + b + " (" + (e.code || "") + ")"); return; }
+    if (!n) continue;
+    try { await updateDoc(doc(db, "projects", pid), { roles, memberEmails: Object.keys(roles) }); } catch (e) { if (!quiet) toast("אין הרשאה לעדכן את פרויקט בצלאל " + b + " (" + (e.code || "") + ")"); return; }
   }
-  toast(n ? `עודכנו ${n} הרשאות בסטטוס דירות` : "ההרשאות כבר מעודכנות");
+  if (!quiet) toast(n ? `עודכנו ${n} הרשאות בסטטוס דירות` : "ההרשאות כבר מעודכנות");
 }
 
 /* ---------- משימה מהירה: AI משבץ לפי מה שנאמר ---------- */
@@ -510,7 +523,7 @@ document.addEventListener("click", e => {
 });
 document.addEventListener("change", async e => { const lb = e.target.dataset && e.target.dataset.link;
   const za = e.target.dataset && e.target.dataset.zadd;
-  if (za && e.target.value) { try { await updateDoc(doc(db, "gz_roster", e.target.value), { keys: arrayUnion(za) }); toast("האחראי שויך"); } catch (x) { toast("אין הרשאה"); } return; }
+  if (za && e.target.value) { try { for (const r of samePerson(e.target.value)) await updateDoc(doc(db, "gz_roster", r.id), { keys: arrayUnion(za) }); toast("האחראי שויך"); syncRoles(true); } catch (x) { toast("אין הרשאה"); } return; }
   if (lb) { try { await setDoc(doc(db, "gz_meta", "main"), { links: { ...LINKS, [lb]: e.target.value } }, { merge: true }); toast("נשמר"); } catch (x) { toast("אין הרשאה"); } return; }
   if (e.target.id === "viewAs") { F.view = e.target.value; F.zone = ""; F.sub = ""; F.panel = ""; render(); } });
 
