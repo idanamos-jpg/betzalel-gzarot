@@ -46,6 +46,18 @@ async function loadWorld(me) {
   try { const { collection, getDocs } = await import(`https://www.gstatic.com/firebasejs/${FBV}/firebase-firestore.js`); roster = (await getDocs(collection(db, "gz_roster"))).docs.map(d => ({ id: d.id, ...d.data() })); } catch (e) {}
   return { keys, trades, subsOf, roster };
 }
+// זיהוי ימים מדויק מהטקסט: "ב׳-ד׳", "יום ג׳", "שני ורביעי", "כל השבוע"
+const DL = ["א", "ב", "ג", "ד", "ה", "ו"], DW = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי"];
+export function parseDays(text) {
+  const t = String(text || ""), d = [false, false, false, false, false, false]; let hit = false;
+  if (/כל השבוע|לאורך (כל )?השבוע/.test(t)) { for (let i = 0; i < 5; i++) d[i] = true; hit = true; }
+  const L = "(?:^|[^\u0590-\u05FF])([אבגדהו])['׳]";
+  const rng = new RegExp(L + "\\s*[-–]\\s*([אבגדהו])['׳]", "g"); let m;
+  while ((m = rng.exec(t))) { const a = DL.indexOf(m[1]), b = DL.indexOf(m[2]); if (a >= 0 && b >= a) { for (let i = a; i <= b; i++) d[i] = true; hit = true; } }
+  const one = new RegExp(L, "g"); while ((m = one.exec(t))) { const a = DL.indexOf(m[1]); if (a >= 0) { d[a] = true; hit = true; } }
+  DW.forEach((w, i) => { if (new RegExp("(?:יום|ימי|ב|ו)\\s*" + w + "(?![\u0590-\u05FF])").test(t) || new RegExp("(?:^|[\\s,/(])" + w + "(?=\\s*(?:[,/]|ו|$|\\s(?:ו|ב|עד)))").test(t)) { d[i] = true; hit = true; } });
+  return hit ? d : null;
+}
 function classify(t, trades) { t = String(t || ""); for (const [re, n] of TKW) if (re.test(t) && trades.includes(n)) return n; return ""; }
 
 async function aiPlace(items, W, title, week) {
@@ -116,7 +128,7 @@ export async function sendToZones({ title = "", items = [], week = "", onProgres
       notes: [p.notes, it.text && p.title && it.text.trim() !== p.title ? "מהשטח: " + it.text.trim() : ""].filter(Boolean).join(" · ").slice(0, 900),
       due: /^\d{4}-\d{2}-\d{2}$/.test(p.due || "") ? p.due : "", focus: false, created: today(), updated: today(), closedAt: it.done ? today() : "", blockedAt: "",
       createdBy: email, updatedBy: email, at: Date.now() + i, photos: [], source: "notesapp", noteTitle: title, ...(it.extra || {}) };
-    if (week) { const dd = Array.isArray(p.days) ? [0, 1, 2, 3, 4, 5].map(k => !!p.days[k]) : []; if (dd.some(Boolean)) { t.week = week; t.days = dd; } }
+    if (week) { const pd = parseDays(it.text); const dd = pd || (Array.isArray(p.days) ? [0, 1, 2, 3, 4, 5].map(k => !!p.days[k]) : []); if (dd.some(Boolean)) { t.week = week; t.days = dd; } }
     onProgress(`שומר ${i + 1}/${items.length}…`);
     if (it.blob) { try { const im = await shrink(it.blob); const pid = uid("p"); await setDoc(doc(db, "gz_photos", pid), { task: t.id, key, data: im.data, w: im.w, h: im.h, at: Date.now(), by: email }); t.photos.push(pid); } catch (e) { console.warn("photo", e); } }
     await setDoc(doc(db, "gz_tasks", t.id), t);

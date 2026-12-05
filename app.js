@@ -723,7 +723,7 @@ function planAiDlg() {
     const lines = $("#paT").value.split(/\n+/).map(x => x.trim()).filter(x => x.length > 2); if (!lines.length) return;
     e.target.disabled = true;
     try {
-      const m = await import("./bridge.js?v=5");
+      const m = await import("./bridge.js?v=6");
       const res = await m.sendToZones({ title: `לו"ז שבועי בצלאל ${PL.b}`, week: PL.ws, items: lines.map(x => ({ text: x, trade: "", blob: null, done: false, hintBld: PL.b, extra: { source: "plan-text" } })), onProgress: s => { $("#paR").textContent = s; } });
       $("#dlg").close(); toast(`נוספו ${res.length} משימות ללו"ז`); PL.view = "week"; render();
     } catch (x) { $("#paR").textContent = "נכשל: " + (x.message || x.code); e.target.disabled = false; }
