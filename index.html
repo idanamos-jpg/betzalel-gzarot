@@ -98,12 +98,81 @@ dialog{border:0;border-radius:18px;padding:0;width:min(560px,94vw);max-height:90
 .zc{min-height:34px;min-width:40px;padding:0 6px;border:0;color:#fff;font-weight:800;font-size:14px;border-radius:8px}
 .mx th small{display:block;font-weight:400;font-size:11px}.trd{background:#E6F4F5;color:var(--tl);border-radius:999px;padding:0 8px;font-weight:600}
 .pct{color:var(--ok);font-weight:700}.tabs.mode button{min-height:40px}.tabs button.tl{background:var(--tl);border-color:var(--tl);color:#fff}
+
+/* ===== צ'אט הכנסת משימות (מבוסס Notesapp) ===== */
+button.wa{background:#1aa37a;border-color:#1aa37a;color:#fff}
+body.chat-on{overflow:hidden}body.chat-on .bar{display:none}
+.cv{position:fixed;inset:0;z-index:30;display:flex;flex-direction:column;background:#f6f4f0;max-width:880px;margin:0 auto;box-shadow:0 0 40px rgba(0,0,0,.12)}
+.cv[hidden],.c-ov[hidden]{display:none!important}
+.c-bar{flex:none;display:flex;align-items:center;gap:6px;min-height:58px;padding:calc(6px + env(safe-area-inset-top)) 10px 6px;background:#0d6b5e;color:#fff}
+.c-ib{flex:none;width:42px;height:42px;min-height:42px;border:0;border-radius:50%;background:transparent;color:inherit;display:grid;place-items:center;padding:0;font-size:20px}
+.c-ib svg{width:23px;height:23px}.c-head{flex:1;min-width:0;cursor:pointer;padding:2px 4px;border-radius:8px}.c-title{font-size:19px;font-weight:700}
+.c-sub{font-size:12.5px;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.c-hint{font-size:12px;opacity:.8}
+.c-feed{flex:1;overflow-y:auto;padding:10px 12px 16px;background-color:#efe7dd;background-image:radial-gradient(rgba(0,0,0,.035) 1px,transparent 1.2px);background-size:18px 18px}
+.c-day{display:flex;justify-content:center;margin:12px 0 8px;position:sticky;top:4px;z-index:2}.c-day span{background:#fff;color:#54656f;font-size:12.5px;padding:5px 12px;border-radius:8px;box-shadow:0 1px 1px rgba(0,0,0,.08)}
+.c-msg{display:flex;justify-content:flex-end;margin:4px 0}.c-msg.me{justify-content:flex-start}
+.c-bub{background:#fff;border-radius:10px;border-start-end-radius:3px;padding:6px 8px 4px;max-width:min(86%,440px);box-shadow:0 1px 1px rgba(0,0,0,.1)}
+.c-msg.me .c-bub{background:#dcf7c8;border-start-end-radius:10px;border-start-start-radius:3px}.c-bub.has-img{width:min(340px,80vw)}.c-bub.done{opacity:.7}
+.c-ph{display:grid;gap:3px;margin:-2px -4px 6px;position:relative}.c-ph.multi{grid-template-columns:1fr 1fr}.c-ph img{width:100%;border-radius:7px;background:#cfe9bf;object-fit:cover;max-height:420px;min-height:120px;cursor:zoom-in}
+.c-ph.multi img{aspect-ratio:1;min-height:0}.c-ph b{position:absolute;bottom:8px;left:12px;color:#fff;font-size:22px;text-shadow:0 1px 3px #000}
+.c-bub.pending img{width:120px;border-radius:7px;margin:2px}
+.c-txt{white-space:pre-wrap;word-wrap:break-word;font-size:15.5px;line-height:1.38;font-weight:600;cursor:pointer}
+.c-tags{font-size:12.5px;color:#54656f;margin-top:3px}.c-note{font-size:13px;color:#54656f;margin-top:2px}
+.c-meta{display:flex;gap:6px;align-items:center;justify-content:flex-end;font-size:11px;color:#667781;margin-top:4px}.c-meta .st{font-size:11px}.c-meta .hi{color:var(--red);font-weight:800}
+.c-acts{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;border-top:1px solid rgba(0,0,0,.06);padding-top:6px}.c-acts button{min-height:32px;font-size:13px;padding:2px 9px;border-radius:16px;background:rgba(255,255,255,.7)}
+.c-sys{margin:10px auto;max-width:520px;background:#fff8dc;color:#54656f;border-radius:10px;padding:10px 12px;font-size:13.5px;line-height:1.5;text-align:center}.c-sys button{min-height:32px;font-size:13px;margin-top:6px}
+.c-empty{margin:40px auto;max-width:320px;text-align:center;background:#fff8dc;color:#54656f;border-radius:10px;padding:14px;font-size:14px;line-height:1.5}
+.spin{width:12px;height:12px;border:2px solid #9fcfbf;border-top-color:#0d6b5e;border-radius:50%;animation:sp 1s linear infinite;display:inline-block}@keyframes sp{to{transform:rotate(360deg)}}
+.c-comp{flex:none;display:flex;align-items:flex-end;gap:6px;padding:8px 8px calc(8px + env(safe-area-inset-bottom));background:#f0ece6;border-top:1px solid #e3ddd3}
+.c-in{flex:1;display:flex;align-items:flex-end;background:#fff;border-radius:24px;padding:3px 4px;min-height:46px}.c-in .c-ib{color:#54656f;width:40px;height:40px;min-height:40px}.c-in .c-ib.rec{color:#fff;background:#d93c3c}
+#cIn{flex:1;border:0;outline:none;resize:none;font:inherit;font-size:16px;line-height:1.35;padding:10px 6px;max-height:140px;background:transparent;min-height:0}
+.c-send{flex:none;width:48px;height:48px;min-height:48px;border-radius:50%;border:0;background:#1aa37a;color:#fff;display:grid;place-items:center;padding:0}.c-send svg{width:22px;height:22px;transform:scaleX(-1)}.c-send:disabled{background:#9fcfbf}
+.c-ov{position:fixed;inset:0;z-index:35}
+.c-pv{background:#0b141a;color:#fff;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}.pv-top{display:flex;align-items:center;gap:8px;padding:8px 10px}.pv-top span{flex:1;text-align:center;font-size:14px;opacity:.8}
+.pv-stage{flex:1;min-height:0;display:grid;place-items:center;padding:6px}.pv-stage img{max-width:100%;max-height:100%;object-fit:contain;border-radius:4px}
+.pv-thumbs{display:flex;gap:8px;padding:8px 12px;overflow-x:auto;justify-content:center}.pv-thumbs .th{flex:none;width:56px;height:56px;border-radius:8px;background:#222 center/cover;border:2px solid transparent;cursor:pointer}.pv-thumbs .th.on{border-color:#1aa37a}
+.pv-thumbs .add{flex:none;width:56px;height:56px;min-height:56px;border-radius:8px;border:1px dashed #6b7a83;background:transparent;color:#cfd6da;font-size:26px;padding:0}
+.pv-trades{display:flex;gap:6px;overflow-x:auto;padding:2px 12px 6px;align-items:center}.pv-trades button{flex:none;border:1px solid #3d4a52;background:#1b252b;color:#d8dee2;border-radius:14px;padding:5px 11px;font-size:13px;min-height:32px}
+.pv-trades button.on{background:#7b5ce0;border-color:#7b5ce0;color:#fff}.pv-trades .lbl{flex:none;font-size:12px;color:#8696a0}.pv-trades .all{background:transparent;border-style:dashed}
+.pv-bottom{display:flex;gap:8px;align-items:flex-end;padding:8px 10px calc(14px + env(safe-area-inset-bottom))}.pv-bottom textarea{flex:1;background:#202c33;color:#fff;border:0;border-radius:22px;padding:12px 16px;font:inherit;font-size:16px;resize:none;outline:none;min-height:0}
+.c-ed{background:#0f1417;color:#fff;display:flex;flex-direction:column;z-index:36;padding-top:env(safe-area-inset-top)}.ed-top{display:flex;align-items:center;gap:2px;padding:8px}
+.ed-txt{border:0;background:transparent;color:#e9edef;font-size:14px;min-height:40px}.c-done{background:#1aa37a;border-color:#1aa37a;color:#fff}
+.ed-stage{flex:1;min-height:0;display:grid;place-items:center;padding:8px;overflow:hidden}#edC{touch-action:none;border-radius:4px}
+.ed-tools{display:flex;gap:6px;overflow-x:auto;padding:6px 10px;justify-content:safe center}.ed-tools button{flex:none;width:52px;height:54px;min-height:54px;border-radius:12px;border:0;background:#232a2e;color:#e9edef;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;font-size:10.5px;padding:4px 0}
+.ed-tools .gl{font-size:19px;font-weight:700}.ed-tools button.on{background:#1aa37a}
+.ed-opts{display:flex;gap:10px;align-items:center;justify-content:center;padding:6px 8px calc(16px + env(safe-area-inset-bottom));flex-wrap:wrap}.ed-opts .sw{width:30px;height:30px;min-height:30px;border-radius:50%;border:2px solid #555;padding:0}.ed-opts .sw.on{border-color:#fff;box-shadow:0 0 0 2px #1aa37a}
+.ed-opts .wd{width:38px;height:30px;min-height:30px;border-radius:8px;background:#232a2e;border:0;display:grid;place-items:center;padding:0}.ed-opts .wd i{display:block;width:22px;background:#fff;border-radius:4px}.ed-opts .wd.on{background:#1aa37a}
+.c-lb{background:rgba(0,0,0,.92);display:grid;place-items:center;cursor:zoom-out;z-index:60}.c-lb img{max-width:100vw;max-height:92vh;object-fit:contain}
+.phb{min-height:30px;font-size:13px;padding:2px 10px;margin-top:6px;border-radius:14px}
 @media(max-width:600px){.row2{grid-template-columns:1fr}.zone{grid-template-columns:minmax(0,1fr) auto auto}.zone .b{grid-column:1/-1;grid-row:2}}
 @media(prefers-reduced-motion:no-preference){.task{animation:in .25s ease both}@keyframes in{from{opacity:0;transform:translateY(6px)}}}
 </style>
 </head><body>
 <div class="top"><div class="brand">בצלאל 3 ו-5<small>ניהול גזרות ומשימות</small></div><div class="me" id="me"></div></div>
 <main id="main"><div class="empty">טוען…</div></main>
+
+<section id="chatView" class="cv" hidden>
+  <header class="c-bar"><button id="cBack" class="c-ib" aria-label="חזרה">→</button>
+    <div id="cHead" class="c-head"><div class="c-title">הכנסת משימות</div><div id="cSub" class="c-sub"></div></div><span class="c-hint">שינוי ▾</span></header>
+  <div id="cFeed" class="c-feed"></div>
+  <footer class="c-comp"><div class="c-in">
+    <button id="cAtt" class="c-ib" aria-label="צרף תמונות"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.8"/><path d="M21 16l-5-5L5 20"/></svg></button>
+    <textarea id="cIn" rows="1" placeholder="מה צריך לעשות? (אפשר כמה משימות)"></textarea>
+    <button id="cMic" class="c-ib" aria-label="הקלטה"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+    <button id="cCam" class="c-ib" aria-label="מצלמה"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13.5" r="3.6"/></svg></button>
+  </div><button id="cSend" class="c-send" aria-label="שליחה" disabled><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4l17.4-7.5c.8-.4.8-1.5 0-1.8L3.4 3.6c-.7-.3-1.4.3-1.2 1l1.9 6.4 9.2 1-9.2 1-1.9 6.4c-.2.7.5 1.3 1.2 1z"/></svg></button></footer>
+  <input type="file" id="cFile" accept="image/*" multiple hidden><input type="file" id="cCamIn" accept="image/*" capture="environment" hidden>
+</section>
+<div id="cPv" class="c-ov c-pv" hidden>
+  <div class="pv-top"><button id="pvClose" class="c-ib">✕</button><span id="pvCount"></span><button id="pvEdit" class="c-ib" title="סימון על התמונה">✎</button><button id="pvRemove" class="c-ib" title="הסר">🗑</button></div>
+  <div class="pv-stage"><img id="pvImg" alt=""></div><div class="pv-thumbs" id="pvThumbs"></div><div class="pv-trades" id="pvTrades"></div>
+  <div class="pv-bottom"><textarea id="pvCap" rows="1" placeholder="מה רואים בתמונה? (למשל: רטיבות בתקרת הממ&quot;ד, דחוף)"></textarea><button id="pvSend" class="c-send"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4l17.4-7.5c.8-.4.8-1.5 0-1.8L3.4 3.6c-.7-.3-1.4.3-1.2 1l1.9 6.4 9.2 1-9.2 1-1.9 6.4c-.2.7.5 1.3 1.2 1z"/></svg></button></div>
+</div>
+<div id="cEd" class="c-ov c-ed" hidden>
+  <div class="ed-top"><button id="edCancel" class="c-ib">✕</button><button id="edUndo" class="c-ib" title="בטל">↶</button><button id="edClear" class="ed-txt">ניקוי סימונים</button><span style="flex:1"></span><button id="edDone" class="c-done">סיום</button></div>
+  <div class="ed-stage" id="edStage"><canvas id="edC"></canvas></div><div class="ed-tools" id="edTools"></div><div class="ed-opts" id="edOpts"></div>
+</div>
+<div id="cLb" class="c-ov c-lb" hidden><img id="cLbImg" alt=""></div>
 <nav class="bar" id="bar" hidden>
 <button data-act="morning"><span>☀️</span>סטטוס בוקר</button>
 <button data-act="evening"><span>🌙</span>סיכום ערב</button>
@@ -111,6 +180,6 @@ dialog{border:0;border-radius:18px;padding:0;width:min(560px,94vw);max-height:90
 <button data-act="focus"><span>📌</span>מוקד אמיל</button>
 </nav>
 <dialog id="dlg"><div class="dlg" id="dlgb"></div></dialog>
-<script type="module" src="app.js?v=13"></script>
+<script type="module" src="app.js?v=14"></script>
 <script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}))</script>
 </body></html>

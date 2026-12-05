@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js";
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, onSnapshot, setDoc, updateDoc, arrayUnion, arrayRemove, deleteDoc, getDocs, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, getDoc, onSnapshot, setDoc, updateDoc, arrayUnion, arrayRemove, deleteDoc, getDocs, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
 const $ = s => document.querySelector(s);
@@ -28,7 +28,7 @@ const DEFT = ["אינסטלציה", "חשמל", "צבע", "ריצוף וחיפו
 let TRADES = null;
 const tradesList = () => (TRADES && TRADES.length) ? TRADES : DEFT;
 const TKW = [[/אינסטל|צנרת|נזיל|ברז|סניטר|ניקוז|ביוב|אינטרפוץ|כיור|אסל|מקלחו|דוד/, "אינסטלציה"], [/חשמל|תאור|שקע|לוח |מפסק|גוף תאורה|אינטרקום/, "חשמל"],
-  [/צבע|שפכטל|טיח/, "צבע"], [/ריצוף|רצף|אריח|חיפוי|פנלים|רובה|אבן/, "ריצוף וחיפוי"], [/איטום|רטיבות|הצפה|ממברנ/, "איטום"], [/גבס|הנמכ|תקרה אקוסט/, "גבס"],
+  [/צב[עו]|שפכטל|טיח/, "צבע"], [/ריצוף|רצף|אריח|חיפוי|פנלים|רובה|אבן/, "ריצוף וחיפוי"], [/איטום|רטיבות|הצפה|ממברנ/, "איטום"], [/גבס|הנמכ|תקרה אקוסט/, "גבס"],
   [/אלומיניום|חלון|ויטרינ|תריס|זיגוג|גריל/, "אלומיניום"], [/מיזוג|מזגן|מעבה|פתחי מיזוג/, "מיזוג"], [/דלת|משקוף|נגר|ארון|ארונות/, "נגרות ודלתות"],
   [/מטבח|שיש/, "מטבחים ושיש"], [/מעקה|מסגר|פרגול|סורג/, "מסגרות"], [/מעלית/, "מעלית"], [/כיבוי|מתז|ספרינקלר|גלאי|עשן/, "כיבוי אש"],
   [/פיתוח|גינון|חצר|שביל|גדר|השקיה/, "פיתוח וגינון"], [/ניקיון|פינוי|מיון|פסולת/, "ניקיון"], [/ספק|אספק|הזמנ|מדיד/, "ספקים ואספקה"], [/מכון התקנים|טופס 4|יועץ|תוכנ|בדיק|פיקוח/, "תיאום ופיקוח"]];
@@ -130,6 +130,7 @@ function render() {
   const mine = tasks.filter(canSee);
   if (F.panel === "blocks") return vList("⛔ חסמים פתוחים – עולים לאמיל היום", mine.filter(t => t.status === "חסם"), "אין חסמים פתוחים.");
   if (F.panel === "focus") return vList("📌 משימות המוקד של אמיל", mine.filter(t => t.focus && isOpen(t)), "עוד לא נקבעו משימות מוקד.");
+  if (F.panel === "chat") return renderChat();
   if (F.panel === "admin") return vAdmin();
   if (F.panel === "zones") return vZones();
   if (F.panel.startsWith("apt")) return vStatus(F.panel.slice(3));
@@ -159,14 +160,14 @@ function aptRow(b) { const p = PROJ[LINKS[b]]; let t = "";
   if (p) { let d = 0, r = 0; for (const x of p.trades || []) { const st = aptStats(p, x); d += st.done; r += st.rel; } t = r ? Math.round(d * 100 / r) + "%" : ""; }
   return `<div class="zone aptz" data-status="${b}"><div><b>📊 סטטוס דירות</b><div class="who">לפי מקצוע · ${LINKS[b] ? "מקושר" : "לא מקושר"}</div></div><div class="n">${t}</div><div class="b"></div></div>`; }
 function vMgr() {
-  const L = tasks; let h = `<h1>תמונת מצב – בצלאל 3 ו-5</h1><p class="sub">${esc(ME.desc)}</p><div class="act"><button class="pri big" data-ai="1">✨ משימה מהירה (AI)</button><button class="or big" data-add="3|דירות">＋ משימה חדשה</button></div>` + kpis(L);
+  const L = tasks; let h = `<h1>תמונת מצב – בצלאל 3 ו-5</h1><p class="sub">${esc(ME.desc)}</p><div class="act"><button class="wa big" data-chat="">💬 הכנסת משימות</button><button class="or big" data-add="3|דירות">＋ טופס משימה</button></div>` + kpis(L);
   if (!L.length) h += `<div class="note">אין עדיין משימות. <button id="seed" class="or" style="margin-inline-start:8px">טען נתוני פתיחה</button></div>`;
   const bl = L.filter(t => t.status === "חסם").sort((a, b) => (a.blockedAt || "").localeCompare(b.blockedAt || ""));
   if (bl.length) h += `<h2>⛔ חסמים – לטיפול אמיל היום</h2>` + bl.map(card).join("");
   h += `<h2>אזורים</h2><div class="board">` + BLDS.map(b => `<div class="bld"><h3>בצלאל ${b}</h3>${aptRow(b)}${[...new Set([...zonesOf(b), ...L.filter(t => t.bld === b).map(t => t.zone)])].map(z => { const zt = L.filter(t => t.key === K(b, z)); const o = zt.filter(isOpen).length, k = zt.filter(t => t.status === "חסם").length; const x = z === 'ספקים ולו"ז' || z === "טופס 4";
     return `<div class="zone ${x ? "x" : ""}" data-zone="${esc(K(b, z))}"><div><b>${esc(z)}</b><div class="who">${esc(ownerFor(b, z))}${zonePct(L, K(b, z)) !== null ? ` · <span class="pct">${zonePct(L, K(b, z))}% הושלם</span>` : ""}</div></div><div class="n">${o}</div><div class="b">${k ? k + " חסמים" : ""}</div><button class="addz" data-add="${esc(K(b, z))}" aria-label="משימה חדשה ב${esc(z)}">＋</button></div>`; }).join("")}</div>`).join("") + `</div>`;
   h += teamBox();
-  if (F.zone) { const [b, z] = F.zone.split("|"); h += `<h2 id="zl">בצלאל ${b} · ${esc(z)}${F.sub ? " · " + esc(subLabel(z, F.sub)) : ""}</h2><div class="act" style="margin:0 0 10px"><button class="or" data-add="${esc(F.zone)}">＋ משימה</button><button data-closezone>סגור</button></div>` + zoneBody(L, F.zone); }
+  if (F.zone) { const [b, z] = F.zone.split("|"); h += `<h2 id="zl">בצלאל ${b} · ${esc(z)}${F.sub ? " · " + esc(subLabel(z, F.sub)) : ""}</h2><div class="act" style="margin:0 0 10px"><button class="wa" data-chat="${esc(F.zone + "|" + F.sub)}">💬 הכנסת משימות</button><button class="or" data-add="${esc(F.zone)}">＋ טופס</button><button data-closezone>סגור</button></div>` + zoneBody(L, F.zone); }
   $("#main").innerHTML = h; if (F.zone) document.getElementById("zl")?.scrollIntoView({ behavior: "smooth" });
 }
 function vZone(L) {
@@ -178,14 +179,14 @@ function vZone(L) {
   h += `<div class="act" style="margin:6px 0 0">${bs.map(b => `<button data-status="${b}">📊 סטטוס דירות${bs.length > 1 ? " · בצלאל " + b : ""}</button>`).join("")}</div>`;
   h += `<div class="tabs">${ks.map(k => { const [b, z] = k.split("|"); const n = L.filter(t => t.key === k && isOpen(t)).length; return `<button class="${F.zone === k ? "on" : ""}" data-tab="${esc(k)}">${multiB ? "בצלאל " + b + " · " : ""}${esc(z)} (${n})</button>`; }).join("")}</div>`;
   const ZL = zoneTasks(L, F.zone); const [zb, zz] = F.zone.split("|");
-  h += `<div class="act" style="margin:0 0 12px">${F.view ? "" : `<button class="pri big" data-ai="1">✨ משימה מהירה (AI)</button><button class="or big" data-add="${esc(F.zone)}">＋ משימה חדשה ב${esc(F.sub ? subLabel(zz, F.sub) : zz || "")}</button>`}</div>` + zoneBody(L, F.zone);
+  h += `<div class="act" style="margin:0 0 12px">${F.view ? "" : `<button class="wa big" data-chat="${esc(F.zone + "|" + F.sub)}">💬 הכנסת משימות${F.sub ? " · " + esc(subLabel(zz, F.sub)) : ""}</button><button class="or big" data-add="${esc(F.zone)}">＋ משימה חדשה ב${esc(F.sub ? subLabel(zz, F.sub) : zz || "")}</button>`}</div>` + zoneBody(L, F.zone);
   $("#main").innerHTML = h;
 }
 function vList(title, L, emptyMsg) { $("#main").innerHTML = `<h1>${title}</h1><div class="act" style="margin:4px 0 14px"><button data-panelclose>חזרה</button></div>` + (L.sort((a, b) => rank(a) - rank(b)).map(card).join("") || `<div class="empty">${emptyMsg}</div>`); }
 function card(t) {
   const si = ST.indexOf(t.status), ed = canEdit(t), mgr = isMgr(); const late = t.due && isOpen(t) && t.due < today();
   return `<div class="task ${t.status === "חסם" ? "blk" : ""} ${t.status === "הושלם" ? "done" : ""}"><div class="head"><div><div class="t">${t.focus ? '<span class="star">📌 </span>' : ""}${esc(t.title)}</div>
-  <div class="meta">בצלאל ${esc(t.bld)} · ${esc(t.zone)}${t.sub ? " · <b>" + esc(subLabel(t.zone, t.sub)) + "</b>" : ""}${t.trade ? ` · <span class="trd">${esc(t.trade)}</span>` : ""} · ${esc(nameOf(t.owner))} · עדיפות ${esc(t.priority)}${t.due ? ` · <span style="${late ? "color:var(--red);font-weight:800" : ""}">יעד ${dmy(t.due)}</span>` : ""}${t.status === "חסם" && t.blockedAt ? ` · חסם מ-${dmy(t.blockedAt)}` : ""}</div>${t.notes ? `<div class="meta">${esc(t.notes)}</div>` : ""}</div><span class="st s${si}">${esc(t.status)}</span></div>
+  <div class="meta">בצלאל ${esc(t.bld)} · ${esc(t.zone)}${t.sub ? " · <b>" + esc(subLabel(t.zone, t.sub)) + "</b>" : ""}${t.trade ? ` · <span class="trd">${esc(t.trade)}</span>` : ""} · ${esc(nameOf(t.owner))} · עדיפות ${esc(t.priority)}${t.due ? ` · <span style="${late ? "color:var(--red);font-weight:800" : ""}">יעד ${dmy(t.due)}</span>` : ""}${t.status === "חסם" && t.blockedAt ? ` · חסם מ-${dmy(t.blockedAt)}` : ""}</div>${t.notes ? `<div class="meta">${esc(t.notes)}</div>` : ""}</div><span class="st s${si}">${esc(t.status)}</span></div>${t.photos && t.photos.length ? `<button class="phb" data-cphoto="${esc(t.photos[0])}">📷 ${t.photos.length}</button>` : ""}
   ${ed ? `<div class="acts">${t.status !== "בטיפול" && t.status !== "הושלם" ? `<button data-set="${t.id}|בטיפול">בטיפול</button>` : ""}${t.status !== "הושלם" ? `<button data-set="${t.id}|הושלם">✓ הושלם</button>` : `<button data-set="${t.id}|פתוח">פתח מחדש</button>`}${t.status !== "חסם" && t.status !== "הושלם" ? `<button data-block="${t.id}" style="color:var(--red)">⛔ חסם לאמיל</button>` : ""}${mgr ? `<button data-focus="${t.id}">${t.focus ? "הסר ממוקד" : "📌 למוקד"}</button>` : ""}<button data-edit="${t.id}">עריכה</button></div>` : ""}</div>`;
 }
 
@@ -373,7 +374,7 @@ async function aiReady(name) {
   return getGenerativeModel(getAI(fbApp, { backend: new GoogleAIBackend() }), { model: name,
     generationConfig: { responseMimeType: "application/json", responseSchema: Schema.object({ properties: { tasks: Schema.array({ items: item }) } }), temperature: 0.1 } });
 }
-function aiPrompt(text) {
+function aiPrompt(text, note = "") {
   const d = new Date(), ks = myKeys();
   const people = Object.entries(PROFILES).map(([k, p]) => `${k} = ${p.name} (${p.title}${p.role === "mgr" ? "" : "; גזרות: " + p.keys.join(", ")})`).join("\n");
   return `אתה עוזר לניהול ביצוע בפרויקט בנייה "בצלאל 3 ו-5" (שני בניינים: 3 ו-5). המשתמש אמר/כתב בעברית משימה אחת או יותר. פרק לרשימת משימות ושבץ כל אחת בבניין ובגזרה הנכונים.
@@ -393,7 +394,7 @@ function aiPrompt(text) {
 - status: "חסם" אם המשימה תקועה וממתינה להחלטה/גורם אחר, או נאמר "חסם"/"להעלות לאמיל"; "בטיפול" אם נאמר שכבר מטפלים; אחרת "פתוח".
 - due: רק אם נאמר מועד מפורש (מחר, יום ראשון, 10.12). חשב תאריך מדויק לפי היום. אם אין מועד או שהוא לא חד-משמעי – השאר ריק. אל תמציא תאריכים.
 - focus: true רק אם נאמר "מוקד"/"לפוקוס".
-- notes: פרטים נוספים שנאמרו ולא נכנסו לכותרת. אל תמציא פרטים.
+- notes: פרטים נוספים שנאמרו ולא נכנסו לכותרת. אל תמציא פרטים.${note}
 הטקסט:
 """${text}"""`;
 }
@@ -408,9 +409,9 @@ function localParse(text) {
     return { owner: ow ? ow[0] : "", sub: am ? am[1] : "", title: s, bld: b, zone: z, priority: /דחוף|היום|קריטי/.test(s) ? "גבוהה" : "רגילה", status: /חסם|תקוע|מחכ/.test(s) ? "חסם" : "פתוח", due: "", notes: "" };
   });
 }
-async function aiTasks(text) {
+async function aiTasks(text, note = "") {
   for (const m of (aiModel ? [aiModel] : AI_MODELS)) {
-    try { const model = await aiReady(m); const r = await model.generateContent(aiPrompt(text)); const j = JSON.parse(r.response.text()); aiModel = m; return { list: j.tasks || [], ai: true }; }
+    try { const model = await aiReady(m); const r = await model.generateContent(aiPrompt(text, note)); const j = JSON.parse(r.response.text()); aiModel = m; return { list: j.tasks || [], ai: true }; }
     catch (e) { console.warn("AI", m, e); aiErr = (e && (e.code || e.message) || String(e)).slice(0, 160); if (aiModel) break; }
   }
   return { list: localParse(text), ai: false };
@@ -462,6 +463,205 @@ function aiList(ai) {
   $("#aiR").querySelectorAll("[data-aied]").forEach(b => b.onclick = () => { const { _moved, ...t } = AIP[+b.dataset.aied]; AIP.splice(+b.dataset.aied, 1); $("#dlg").close(); editDlg(t, null, true, () => aiReopen(ai)); });
 }
 function aiReopen(ai) { if (!AIP.length) return; openDlg(`<h2>✨ משימה מהירה</h2><div id="aiR"></div><div class="act"><button id="aiX">סגור</button></div>`); $("#aiX").onclick = () => $("#dlg").close(); aiList(ai); }
+
+/* ================= צ'אט הכנסת משימות – בסגנון Notesapp ================= */
+const CH = { ctx: { b: "", z: "", sub: "" }, pending: [], sys: [], pv: { items: [], idx: 0 }, stick: true };
+const PHOTOS = {}; // pid -> dataURL
+const ctxLabel = c => !c.b ? "כל הגזרות – הבינה המלאכותית תשבץ" : `בצלאל ${c.b}${c.z ? " · " + c.z : ""}${c.sub ? " · " + subLabel(c.z, c.sub) : ""}`;
+function openChat(ctx) {
+  CH.ctx = ctx || { b: "", z: "", sub: "" }; CH.sys = []; CH.stick = true; F.panel = "chat";
+  $("#chatView").hidden = false; document.body.classList.add("chat-on"); render(); setTimeout(() => $("#cIn").focus(), 50);
+}
+function closeChat() { $("#chatView").hidden = true; document.body.classList.remove("chat-on"); F.panel = ""; render(); }
+function chatTasks() {
+  const c = CH.ctx; let L = tasks.filter(canSee);
+  if (c.z) L = L.filter(t => t.key === K(c.b, c.z) && (!c.sub || t.sub === c.sub));
+  else if (c.b) L = L.filter(t => t.bld === c.b);
+  const at = t => t.at || Date.parse(t.created || "2000-01-01");
+  L = L.sort((a, b) => at(a) - at(b)); return c.z ? L : L.slice(-60);
+}
+const hhmm = ms => { if (!ms) return ""; const d = new Date(ms); return pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+const dayLbl = s => s === today() ? "היום" : dmy(s);
+function photoHtml(t) {
+  const ps = t.photos || []; if (!ps.length) return "";
+  ps.forEach(loadPhoto);
+  return `<div class="c-ph ${ps.length > 1 ? "multi" : ""}">${ps.slice(0, 4).map((p, i) => `<img data-cphoto="${esc(p)}" ${PHOTOS[p] ? `src="${PHOTOS[p]}"` : ""} alt="">${i === 3 && ps.length > 4 ? `<b>+${ps.length - 4}</b>` : ""}`).join("")}</div>`;
+}
+async function loadPhoto(pid) {
+  if (PHOTOS[pid] !== undefined) return; PHOTOS[pid] = "";
+  try { const s = await getDoc(doc(db, "gz_photos", pid)); if (s.exists()) { PHOTOS[pid] = s.data().data; document.querySelectorAll(`img[data-cphoto="${CSS.escape(pid)}"]`).forEach(i => i.src = PHOTOS[pid]); } } catch (e) { console.warn(e); }
+}
+function renderChat() {
+  const c = CH.ctx; $("#cSub").textContent = ctxLabel(c);
+  const L = chatTasks(), me = USER.email.toLowerCase(); let h = "", lastDay = "";
+  if (!L.length && !CH.pending.length) h = `<div class="c-empty">${c.z ? "אין עדיין משימות כאן." : "כתבו, הקליטו או צלמו – כל הודעה הופכת למשימה ומשובצת אוטומטית לבניין, לגזרה, לדירה ולמקצוע."}<br><br>דוגמה: <i>"בדירה 12 נזילה ליד מכונת הכביסה, דחוף"</i></div>`;
+  for (const t of L) {
+    const d = t.created || ""; if (d !== lastDay) { h += `<div class="c-day"><span>${dayLbl(d)}</span></div>`; lastDay = d; }
+    const mine = (t.createdBy || t.updatedBy || "").toLowerCase() === me, ed = canEdit(t), si = ST.indexOf(t.status);
+    h += `<div class="c-msg ${mine ? "me" : ""}"><div class="c-bub ${t.photos && t.photos.length ? "has-img" : ""} ${t.status === "הושלם" ? "done" : ""}">${photoHtml(t)}
+      <div class="c-txt" data-edit="${t.id}">${t.focus ? "📌 " : ""}${esc(t.title)}</div>
+      <div class="c-tags">${[c.z ? "" : `בצלאל ${esc(t.bld)} · ${esc(t.zone)}`, t.sub && !c.sub ? `<b>${esc(subLabel(t.zone, t.sub))}</b>` : "", t.trade ? `<span class="trd">${esc(t.trade)}</span>` : "", t.owner ? esc(nameOf(t.owner)) : "", t.due ? `יעד ${dmy(t.due)}` : ""].filter(Boolean).join(" · ")}</div>
+      ${t.notes ? `<div class="c-note">${esc(t.notes)}</div>` : ""}
+      <div class="c-meta"><span class="st s${si}">${esc(t.status)}</span>${t.priority === "גבוהה" ? '<span class="hi">דחוף</span>' : ""}<span class="c-tm">${hhmm(t.at)}</span></div>
+      ${ed ? `<div class="c-acts">${t.status !== "הושלם" ? `<button data-set="${t.id}|הושלם">✓ הושלם</button>${t.status !== "בטיפול" ? `<button data-set="${t.id}|בטיפול">בטיפול</button>` : ""}${t.status !== "חסם" ? `<button data-block="${t.id}">⛔ חסם</button>` : ""}` : `<button data-set="${t.id}|פתוח">פתח מחדש</button>`}<button data-edit="${t.id}">עריכה</button></div>` : ""}
+    </div></div>`;
+  }
+  for (const p of CH.pending) h += `<div class="c-msg me"><div class="c-bub pending">${p.imgs.map(u => `<img src="${u}" alt="">`).join("")}${p.text ? `<div class="c-txt">${esc(p.text)}</div>` : ""}<div class="c-meta"><span class="spin"></span>משבץ…</div></div></div>`;
+  for (const s of CH.sys) h += `<div class="c-sys">${s}</div>`;
+  const f = $("#cFeed"), near = f.scrollHeight - f.scrollTop - f.clientHeight < 120;
+  f.innerHTML = h; if (CH.stick || near) { f.scrollTop = f.scrollHeight; CH.stick = false; }
+}
+function ctxPicker() {
+  const ks = myKeys(), blds = [...new Set(ks.map(k => k.split("|")[0]))], c = CH.ctx;
+  openDlg(`<h2>איפה עובדים עכשיו?</h2><p class="sub">ההודעות ישובצו לכאן, אלא אם תכתבו מקום אחר. "כל הגזרות" – הבינה המלאכותית מחליטה לבד.</p>
+  <div class="fld"><label>בניין</label><select id="xB"><option value="">כל הגזרות</option>${blds.map(b => `<option value="${b}" ${c.b === b ? "selected" : ""}>בצלאל ${b}</option>`).join("")}</select></div>
+  <div class="fld"><label>גזרה</label><select id="xZ"></select></div><div class="fld" id="xSW"><label>תת-גזרה / דירה</label><select id="xS"></select></div>
+  <div class="act"><button class="pri" id="xOk">אישור</button><button id="xNo">ביטול</button></div>`);
+  const fz = () => { const b = $("#xB").value; $("#xZ").disabled = !b; $("#xZ").innerHTML = `<option value="">כל הגזרות בבניין</option>` + ks.filter(k => k.startsWith(b + "|")).map(k => k.split("|")[1]).map(z => `<option ${c.z === z ? "selected" : ""}>${esc(z)}</option>`).join(""); fs(); };
+  const fs = () => { const b = $("#xB").value, z = $("#xZ").value, L = b && z ? subsOf(b, z) : []; $("#xSW").hidden = !L.length; $("#xS").innerHTML = `<option value="">הכול</option>` + L.map(x => `<option value="${esc(x)}" ${c.sub === x ? "selected" : ""}>${esc(subLabel(z, x))}</option>`).join(""); };
+  fz(); $("#xB").onchange = fz; $("#xZ").onchange = fs; $("#xNo").onclick = () => $("#dlg").close();
+  $("#xOk").onclick = () => { CH.ctx = { b: $("#xB").value, z: $("#xB").value ? $("#xZ").value : "", sub: $("#xSW").hidden ? "" : $("#xS").value }; CH.stick = true; $("#dlg").close(); renderChat(); };
+}
+function applyCtx(t) {
+  const c = CH.ctx; if (!c.b) return t;
+  if (!c.z) { if (t.bld !== c.b && myKeys().includes(K(c.b, t.zone))) t.bld = c.b; return t; }
+  return t;
+}
+async function placeTasks(text, imgsByTask) {
+  // imgsByTask: [{ text, imgs:[{data,w,h}], trade }]  – כל פריט עם תמונות הוא משימה אחת
+  const c = CH.ctx, ctxNote = c.b ? `\nההקשר הנוכחי של המשתמש: בניין ${c.b}${c.z ? `, גזרה "${c.z}"` : ""}${c.sub ? `, ${isApt(c.z) ? "דירה" : "תת-גזרה"} ${c.sub}` : ""}. שבץ לשם כל משימה שבה לא נאמר במפורש בניין/גזרה/דירה אחרים.` : "";
+  const out = [];
+  const one = async (txt, forceSingle) => {
+    if (!txt.trim()) return [];
+    const r = await aiTasks(txt, ctxNote); let L = r.list.map(normTask).filter(t => t.title);
+    if (!r.ai && c.z) L = L.map(t => { if (myKeys().includes(K(c.b, c.z))) { t.bld = c.b; t.zone = c.z; } return t; });
+    if (forceSingle && L.length > 1) { const a = L[0]; a.title = txt.trim().slice(0, 120); L = [a]; }
+    return L.map(t => { applyCtx(t); if (c.z && t.bld === c.b && t.zone === c.z && !t.sub && c.sub) t.sub = c.sub; if (!t.trade) t.trade = classify(t.title); return t; });
+  };
+  if (text) out.push(...(await one(text, false)));
+  for (const it of imgsByTask || []) {
+    let L = it.text ? await one(it.text, true) : [];
+    let t = L[0] || normTask({ title: "תיעוד מצולם" + (c.sub ? " – " + subLabel(c.z, c.sub) : ""), bld: c.b || myKeys()[0].split("|")[0], zone: c.z || myKeys()[0].split("|")[1], sub: c.sub, priority: "רגילה", status: "פתוח" });
+    if (c.sub && t.zone === c.z && !t.sub) t.sub = c.sub;
+    if (it.trade) t.trade = it.trade;
+    t._imgs = it.imgs; out.push(t);
+  }
+  const me = USER.email.toLowerCase(), saved = [];
+  for (const t0 of out) {
+    const { _moved, _imgs, ...t } = t0; t.createdBy = me; t.at = Date.now(); t.photos = [];
+    t.key = K(t.bld, t.zone);
+    for (const im of _imgs || []) { const pid = "p" + uid().slice(1); try { await setDoc(doc(db, "gz_photos", pid), { task: t.id, key: t.key, data: im.data, w: im.w, h: im.h, at: Date.now(), by: me }); PHOTOS[pid] = im.data; t.photos.push(pid); } catch (e) { toast("התמונה לא נשמרה – " + (e.code || "")); } }
+    await put(t); saved.push(t);
+  }
+  if (saved.length) CH.sys = [`✨ שובצו ${saved.length} משימות: ${saved.map(t => `<b>${esc(t.title)}</b> → בצלאל ${esc(t.bld)} · ${esc(t.zone)}${t.sub ? " · " + esc(subLabel(t.zone, t.sub)) : ""}${t.trade ? " · " + esc(t.trade) : ""}`).join(" | ")} <button data-cundo="${saved.map(t => t.id).join(",")}">↩️ בטל</button>`];
+  return saved;
+}
+async function chatSend() {
+  const v = $("#cIn").value.trim(); if (!v) return;
+  $("#cIn").value = ""; growC(); $("#cSend").disabled = true;
+  const p = { text: v, imgs: [] }; CH.pending.push(p); CH.stick = true; renderChat();
+  try { await placeTasks(v, []); } catch (e) { toast("שגיאה: " + (e.code || e.message)); $("#cIn").value = v; }
+  CH.pending = CH.pending.filter(x => x !== p); CH.stick = true; renderChat();
+}
+const growC = () => { const t = $("#cIn"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 140) + "px"; $("#cSend").disabled = !t.value.trim(); };
+/* ---- תמונות: דחיסה, תצוגה מקדימה, סימון ---- */
+const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
+async function shrink(src, max = 1280) {
+  const img = await loadImg(src); let w = img.naturalWidth, h = img.naturalHeight; const s = Math.min(1, max / Math.max(w, h)); w = Math.round(w * s); h = Math.round(h * s);
+  const cv = document.createElement("canvas"); cv.width = w; cv.height = h; const x = cv.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, w, h); x.drawImage(img, 0, 0, w, h);
+  let q = 0.72, d = cv.toDataURL("image/jpeg", q); while (d.length > 700000 && q > 0.35) { q -= 0.12; d = cv.toDataURL("image/jpeg", q); }
+  if (d.length > 700000) return shrink(d, Math.round(max * 0.7));
+  return { data: d, w, h };
+}
+function addFiles(files) {
+  files = [...files].filter(f => f.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)); if (!files.length) return;
+  const open = !$("#cPv").hidden; if (!open) CH.pv = { items: [], idx: 0 };
+  const items = files.map(f => ({ file: f, url: URL.createObjectURL(f), caption: "", trade: "" }));
+  if (!open && $("#cIn").value.trim()) { items[0].caption = $("#cIn").value.trim(); $("#cIn").value = ""; growC(); }
+  CH.pv.items.push(...items); CH.pv.idx = CH.pv.items.length - items.length; $("#cPv").hidden = false; renderPv();
+}
+function renderPv() {
+  const { items, idx } = CH.pv, it = items[idx]; if (!it) return closePv();
+  $("#pvImg").src = it.edited || it.url; $("#pvCap").value = it.caption; $("#pvCount").textContent = items.length > 1 ? `${idx + 1} / ${items.length}` : "";
+  $("#pvThumbs").innerHTML = (items.length > 1 ? items.map((x, i) => `<div class="th ${i === idx ? "on" : ""}" data-pvi="${i}" style="background-image:url('${x.edited || x.url}')"></div>`).join("") : "") + `<button class="add" id="pvAdd">+</button>`;
+  $("#pvTrades").innerHTML = `<span class="lbl">מקצוע:</span>` + tradesList().map(t => `<button data-pvt="${esc(t)}" class="${it.trade === t ? "on" : ""}">${esc(t)}</button>`).join("") + (items.length > 1 && it.trade ? `<button data-pvt="__all" class="all">החל על כולן</button>` : "");
+}
+function closePv() { CH.pv.items.forEach(x => URL.revokeObjectURL(x.url)); CH.pv = { items: [], idx: 0 }; $("#cPv").hidden = true; $("#pvImg").removeAttribute("src"); }
+async function pvSend() {
+  const items = CH.pv.items.slice(); $("#cPv").hidden = true; CH.pv = { items: [], idx: 0 };
+  const p = { text: items.map(x => x.caption).filter(Boolean).join(" · "), imgs: items.map(x => x.edited || x.url) }; CH.pending.push(p); CH.stick = true; renderChat();
+  try { const L = []; for (const it of items) L.push({ text: it.caption.trim(), trade: it.trade, imgs: [await shrink(it.edited || it.url)] }); await placeTasks("", L); }
+  catch (e) { toast("שגיאה בשמירת התמונות: " + (e.code || e.message)); }
+  items.forEach(x => URL.revokeObjectURL(x.url)); CH.pending = CH.pending.filter(x => x !== p); CH.stick = true; renderChat();
+}
+/* עורך סימון (מבוסס על העורך של Notesapp) */
+const ED = { ops: [], undo: [], W: 0, H: 0, img: null, draft: null, tool: "arrow", color: "#e53935", size: 1, resolve: null };
+const ETOOLS = [["pen", "עט", "✎"], ["arrow", "חץ", "↗"], ["rect", "מלבן", "▭"], ["ellipse", "עיגול", "◯"], ["text", "טקסט", "T"], ["num", "מספור", "①"], ["bad", "ליקוי", "✗"], ["ok", "תקין", "✓"]];
+const ECOL = ["#e53935", "#ffb300", "#43a047", "#1e88e5", "#ffffff", "#111111"], STR = [3, 6, 11], TXS = [30, 46, 66], STM = [46, 70, 100];
+const isStamp = t => t === "num" || t === "ok" || t === "bad";
+const eu = () => Math.max(ED.W, ED.H) / 1000;
+function drawOp(x, o) {
+  x.save(); x.lineCap = "round"; x.lineJoin = "round"; x.strokeStyle = o.c; x.fillStyle = o.c; x.lineWidth = o.w || 1;
+  if (o.t === "pen") { x.beginPath(); o.pts.forEach(([a, b], i) => i ? x.lineTo(a, b) : x.moveTo(a, b)); if (o.pts.length === 1) x.lineTo(o.pts[0][0] + .1, o.pts[0][1]); x.stroke(); }
+  else if (o.t === "arrow") { const a = Math.atan2(o.y2 - o.y1, o.x2 - o.x1), L = Math.max(o.w * 4.2, 20); x.beginPath(); x.moveTo(o.x1, o.y1); x.lineTo(o.x2 - Math.cos(a) * L * .7, o.y2 - Math.sin(a) * L * .7); x.stroke(); x.beginPath(); x.moveTo(o.x2, o.y2); x.lineTo(o.x2 - L * Math.cos(a - .42), o.y2 - L * Math.sin(a - .42)); x.lineTo(o.x2 - L * Math.cos(a + .42), o.y2 - L * Math.sin(a + .42)); x.closePath(); x.fill(); }
+  else if (o.t === "rect") x.strokeRect(Math.min(o.x1, o.x2), Math.min(o.y1, o.y2), Math.abs(o.x2 - o.x1), Math.abs(o.y2 - o.y1));
+  else if (o.t === "ellipse") { x.beginPath(); x.ellipse((o.x1 + o.x2) / 2, (o.y1 + o.y2) / 2, Math.abs(o.x2 - o.x1) / 2 || 1, Math.abs(o.y2 - o.y1) / 2 || 1, 0, 0, Math.PI * 2); x.stroke(); }
+  else if (o.t === "text") { try { x.direction = "rtl"; } catch (e) {} x.font = `700 ${o.s}px Heebo, Arial`; x.textAlign = "center"; x.textBaseline = "middle"; x.lineWidth = o.s / 5; x.strokeStyle = o.c === "#ffffff" ? "#000" : "#fff"; x.strokeText(o.text, o.x, o.y); x.fillText(o.text, o.x, o.y); }
+  else if (isStamp(o.t)) { const r = o.s / 2; x.beginPath(); x.arc(o.x, o.y, r, 0, Math.PI * 2); x.fill(); x.lineWidth = r * .14; x.strokeStyle = o.c === "#ffffff" ? "#111" : "#fff"; x.stroke();
+    const fg = o.c === "#ffffff" || o.c === "#ffb300" ? "#111" : "#fff"; x.strokeStyle = fg; x.fillStyle = fg; x.lineWidth = r * .22;
+    if (o.t === "ok") { x.beginPath(); x.moveTo(o.x - r * .45, o.y); x.lineTo(o.x - r * .1, o.y + r * .36); x.lineTo(o.x + r * .46, o.y - r * .3); x.stroke(); }
+    else if (o.t === "bad") { x.beginPath(); x.moveTo(o.x - r * .36, o.y - r * .36); x.lineTo(o.x + r * .36, o.y + r * .36); x.moveTo(o.x + r * .36, o.y - r * .36); x.lineTo(o.x - r * .36, o.y + r * .36); x.stroke(); }
+    else { x.font = `700 ${r * 1.2}px Heebo, Arial`; x.textAlign = "center"; x.textBaseline = "middle"; x.fillText(String(o.n), o.x, o.y + r * .07); } }
+  x.restore();
+}
+function edRender() { const c = $("#edC"), x = c.getContext("2d"); x.clearRect(0, 0, ED.W, ED.H); x.drawImage(ED.img, 0, 0, ED.W, ED.H); for (const o of ED.ops) drawOp(x, o); if (ED.draft) drawOp(x, ED.draft); }
+function edFit() { const st = $("#edStage").getBoundingClientRect(), s = Math.min((st.width - 16) / ED.W, (st.height - 16) / ED.H), c = $("#edC"); c.style.width = Math.floor(ED.W * s) + "px"; c.style.height = Math.floor(ED.H * s) + "px"; }
+function edBars() { $("#edTools").innerHTML = ETOOLS.map(([k, l, g]) => `<button data-et="${k}" class="${ED.tool === k ? "on" : ""}"><span class="gl">${g}</span><span>${l}</span></button>`).join(""); $("#edOpts").innerHTML = ECOL.map(c => `<button class="sw ${ED.color === c ? "on" : ""}" data-ec="${c}" style="background:${c}"></button>`).join("") + [0, 1, 2].map(i => `<button class="wd ${ED.size === i ? "on" : ""}" data-es="${i}"><i style="height:${[3, 6, 10][i]}px"></i></button>`).join(""); }
+async function openEditor(src) {
+  const img = await loadImg(src); const s = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+  Object.assign(ED, { img, W: Math.round(img.naturalWidth * s), H: Math.round(img.naturalHeight * s), ops: [], undo: [], draft: null });
+  $("#cEd").hidden = false; edBars(); const c = $("#edC"); c.width = ED.W; c.height = ED.H; edFit(); edRender();
+  return new Promise(r => { ED.resolve = r; });
+}
+function edClose(v) { $("#cEd").hidden = true; const r = ED.resolve; ED.resolve = null; if (r) r(v); }
+function edPt(e) { const r = $("#edC").getBoundingClientRect(); return [(e.clientX - r.left) * ED.W / r.width, (e.clientY - r.top) * ED.H / r.height]; }
+function bindChat() {
+  $("#cBack").onclick = closeChat; $("#cHead").onclick = ctxPicker;
+  $("#cIn").oninput = growC; $("#cIn").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey && matchMedia("(pointer:fine)").matches) { e.preventDefault(); chatSend(); } };
+  $("#cSend").onclick = chatSend; $("#cAtt").onclick = () => $("#cFile").click(); $("#cCam").onclick = () => $("#cCamIn").click();
+  ["#cFile", "#cCamIn"].forEach(s => $(s).onchange = e => { addFiles(e.target.files); e.target.value = ""; });
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition; let rec = null;
+  if (!SR) $("#cMic").hidden = true; else $("#cMic").onclick = () => { if (rec) return rec.stop(); rec = new SR(); rec.lang = "he-IL"; rec.interimResults = true; rec.continuous = true; const base = $("#cIn").value ? $("#cIn").value + " " : "";
+    rec.onresult = ev => { let s = ""; for (const r of ev.results) s += r[0].transcript; $("#cIn").value = base + s; growC(); }; rec.onend = () => { rec = null; $("#cMic").classList.remove("rec"); }; rec.onerror = ev => toast("ההקלטה נכשלה: " + ev.error); rec.start(); $("#cMic").classList.add("rec"); };
+  $("#pvClose").onclick = closePv; $("#pvSend").onclick = pvSend;
+  $("#pvCap").oninput = e => { const it = CH.pv.items[CH.pv.idx]; if (it) it.caption = e.target.value; };
+  $("#pvRemove").onclick = () => { const it = CH.pv.items.splice(CH.pv.idx, 1)[0]; if (it) URL.revokeObjectURL(it.url); CH.pv.idx = Math.max(0, Math.min(CH.pv.idx, CH.pv.items.length - 1)); renderPv(); };
+  $("#pvEdit").onclick = async () => { const it = CH.pv.items[CH.pv.idx]; if (!it) return; const r = await openEditor(it.edited || it.url); if (r) { it.edited = r; renderPv(); } };
+  $("#cPv").onclick = e => { const t = e.target.closest("[data-pvi],[data-pvt],#pvAdd"); if (!t) return; if (t.id === "pvAdd") return $("#cFile").click();
+    if (t.dataset.pvi) { CH.pv.idx = +t.dataset.pvi; return renderPv(); } const it = CH.pv.items[CH.pv.idx]; const v = t.dataset.pvt;
+    if (v === "__all") { CH.pv.items.forEach(x => x.trade = it.trade); toast("הוחל על כל התמונות"); } else it.trade = it.trade === v ? "" : v; renderPv(); };
+  $("#edTools").onclick = e => { const b = e.target.closest("button"); if (b) { ED.tool = b.dataset.et; edBars(); } };
+  $("#edOpts").onclick = e => { const b = e.target.closest("button"); if (!b) return; if (b.dataset.ec) ED.color = b.dataset.ec; if (b.dataset.es) ED.size = +b.dataset.es; edBars(); };
+  $("#edUndo").onclick = () => { if (ED.undo.length) { ED.ops = ED.undo.pop(); edRender(); } };
+  $("#edClear").onclick = () => { if (ED.ops.length) { ED.undo.push(ED.ops.slice()); ED.ops = []; edRender(); } };
+  $("#edCancel").onclick = () => edClose(null);
+  $("#edDone").onclick = () => { if (!ED.ops.length) return edClose(null); ED.draft = null; edRender(); edClose($("#edC").toDataURL("image/jpeg", 0.88)); };
+  const cv = $("#edC");
+  cv.onpointerdown = e => { e.preventDefault(); const [px, py] = edPt(e), u = eu(), t = ED.tool;
+    if (t === "text") { const v = prompt("טקסט על התמונה:"); if (v && v.trim()) { ED.undo.push(ED.ops.slice()); ED.ops.push({ t: "text", c: ED.color, s: TXS[ED.size] * u, x: px, y: py, text: v.trim() }); edRender(); } return; }
+    if (isStamp(t)) { ED.undo.push(ED.ops.slice()); const o = { t, c: ED.color, s: STM[ED.size] * u, x: px, y: py }; if (t === "num") o.n = ED.ops.filter(z => z.t === "num").length + 1; ED.ops.push(o); edRender(); return; }
+    try { cv.setPointerCapture(e.pointerId); } catch (x) {} const w = STR[ED.size] * u;
+    ED.draft = t === "pen" ? { t, c: ED.color, w, pts: [[px, py]] } : { t, c: ED.color, w, x1: px, y1: py, x2: px, y2: py }; edRender(); };
+  cv.onpointermove = e => { const d = ED.draft; if (!d) return; e.preventDefault(); const [px, py] = edPt(e); if (d.pts) d.pts.push([px, py]); else { d.x2 = px; d.y2 = py; } edRender(); };
+  cv.onpointerup = cv.onpointercancel = () => { const d = ED.draft; if (!d) return; ED.draft = null; if (d.pts || Math.hypot(d.x2 - d.x1, d.y2 - d.y1) > 4 * eu()) { ED.undo.push(ED.ops.slice()); ED.ops.push(d); } edRender(); };
+  window.addEventListener("resize", () => { if (!$("#cEd").hidden) edFit(); });
+  $("#cLb").onclick = () => { $("#cLb").hidden = true; };
+}
+async function undoPlaced(ids) {
+  for (const id of ids) { const t = tasks.find(x => x.id === id); for (const p of (t && t.photos) || []) await deleteDoc(doc(db, "gz_photos", p)).catch(() => {}); await del(id); }
+  CH.sys = ["↩️ המשימות בוטלו."]; renderChat();
+}
+function showPhoto(pid) { if (!PHOTOS[pid]) return; $("#cLbImg").src = PHOTOS[pid]; $("#cLb").hidden = false; }
 /* ---------- דיאלוגים ---------- */
 function openDlg(h) { $("#dlgb").innerHTML = h; $("#dlg").showModal(); }
 function editDlg(t, preset, fresh, onDone) {
@@ -536,7 +736,7 @@ async function seed() {
 }
 /* ---------- אירועים ---------- */
 document.addEventListener("click", e => {
-  const T = e.target.closest("button,[data-zone],[data-status]"); if (!T) return; const d = T.dataset;
+  const T = e.target.closest("button,[data-zone],[data-status],[data-cphoto]"); if (!T) return; const d = T.dataset;
   if (T.id === "logout") return signOut(auth);
   if (T.id === "admin") { F.panel = "admin"; MYPROJ = null; return render(); }
   if (T.id === "zonesBtn") { F.panel = "zones"; return render(); }
@@ -559,6 +759,9 @@ document.addEventListener("click", e => {
   if ("closezone" in d) { F.zone = ""; return render(); }
   if (d.tab) { F.zone = d.tab; F.sub = ""; F.tr = ""; F.mode = ""; return render(); }
   if (d.ai) return aiDlg();
+  if ("chat" in d) { const [b, z, sub] = (d.chat || "").split("|"); return openChat({ b: b || "", z: z || "", sub: sub || "" }); }
+  if (d.cundo) return undoPlaced(d.cundo.split(","));
+  if (d.cphoto) { loadPhoto(d.cphoto); return setTimeout(() => showPhoto(d.cphoto), PHOTOS[d.cphoto] ? 0 : 900); }
   if (d.add) return editDlg(null, d.add);
   if (d.edit) return editDlg(tasks.find(t => t.id === d.edit));
   if (d.set) { const [id, s] = d.set.split("|"); const t = { ...tasks.find(x => x.id === id), status: s }; t.closedAt = s === "הושלם" ? today() : ""; return put(t); }
@@ -573,6 +776,7 @@ document.addEventListener("change", async e => { const lb = e.target.dataset && 
   if (e.target.id === "viewAs") { F.view = e.target.value; F.zone = ""; F.sub = ""; F.panel = ""; render(); } });
 
 /* ---------- הפעלה ---------- */
+bindChat();
 if (!configured) render();
 else {
   if (isSignInWithEmailLink(auth, location.href)) {

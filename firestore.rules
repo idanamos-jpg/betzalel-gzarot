@@ -26,4 +26,10 @@
                     && (gzMgr() || request.resource.data.focus == resource.data.focus);
       allow delete: if gzIn(resource.data.key);
     }
+    match /gz_photos/{id} {
+      allow read: if gzIn(resource.data.key);
+      allow create: if gzIn(request.resource.data.key) && request.resource.data.by == gzEmail()
+                    && request.resource.data.data is string && request.resource.data.data.size() < 900000;
+      allow delete: if gzIn(resource.data.key);
+    }
     // ===== סוף גזרות בצלאל =====
