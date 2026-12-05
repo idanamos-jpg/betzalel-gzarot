@@ -224,7 +224,7 @@ function openDlg(h) { $("#dlgb").innerHTML = h; $("#dlg").showModal(); }
 function editDlg(t, preset) {
   const isNew = !t; const myKeys = ME.role === "mgr" ? ALLKEYS : ME.keys;
   const [pb, pz] = (preset || myKeys[0]).split("|");
-  t = t || { id: uid(), title: "", bld: pb, zone: pz, owner: USER.email.toLowerCase(), priority: "רגילה", status: "פתוח", notes: "", due: "", focus: false, created: today(), closedAt: "", blockedAt: "" };
+  t = t || { id: uid(), title: "", bld: pb, zone: pz, owner: ME.role === "mgr" ? "" : USER.email.toLowerCase(), priority: "רגילה", status: "פתוח", notes: "", due: "", focus: false, created: today(), closedAt: "", blockedAt: "" };
   const blds = [...new Set(myKeys.map(k => k.split("|")[0]))];
   openDlg(`<h2>${isNew ? "משימה חדשה" : "עריכת משימה"}</h2>
   <div class="fld"><label>כותרת</label><input id="fT" value="${esc(t.title)}" placeholder="מה צריך לעשות"></div>
