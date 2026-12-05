@@ -115,12 +115,12 @@ function aptRow(b) { const p = PROJ[LINKS[b]]; let t = "";
   if (p) { let d = 0, r = 0; for (const x of p.trades || []) { const st = aptStats(p, x); d += st.done; r += st.rel; } t = r ? Math.round(d * 100 / r) + "%" : ""; }
   return `<div class="zone aptz" data-status="${b}"><div><b>📊 סטטוס דירות</b><div class="who">לפי מקצוע · ${LINKS[b] ? "מקושר" : "לא מקושר"}</div></div><div class="n">${t}</div><div class="b"></div></div>`; }
 function vMgr() {
-  const L = tasks; let h = `<h1>תמונת מצב – בצלאל 3 ו-5</h1><p class="sub">${esc(ME.desc)}</p>` + kpis(L);
+  const L = tasks; let h = `<h1>תמונת מצב – בצלאל 3 ו-5</h1><p class="sub">${esc(ME.desc)}</p><div class="act"><button class="or big" data-add="3|דירות">＋ משימה חדשה</button></div>` + kpis(L);
   if (!L.length) h += `<div class="note">אין עדיין משימות. <button id="seed" class="or" style="margin-inline-start:8px">טען נתוני פתיחה</button></div>`;
   const bl = L.filter(t => t.status === "חסם").sort((a, b) => (a.blockedAt || "").localeCompare(b.blockedAt || ""));
   if (bl.length) h += `<h2>⛔ חסמים – לטיפול אמיל היום</h2>` + bl.map(card).join("");
   h += `<h2>אזורים</h2><div class="board">` + BLDS.map(b => `<div class="bld"><h3>בצלאל ${b}</h3>${aptRow(b)}${ZONES.map(z => { const zt = L.filter(t => t.key === K(b, z)); const o = zt.filter(isOpen).length, k = zt.filter(t => t.status === "חסם").length; const x = z === 'ספקים ולו"ז' || z === "טופס 4"; if (b === "5" && ["לובי ראשי", "פיתוח"].includes(z) && !zt.length) return "";
-    return `<div class="zone ${x ? "x" : ""}" data-zone="${esc(K(b, z))}"><div><b>${esc(z)}</b><div class="who">${esc(ownerFor(b, z))}</div></div><div class="n">${o}</div><div class="b">${k ? k + " חסמים" : ""}</div></div>`; }).join("")}</div>`).join("") + `</div>`;
+    return `<div class="zone ${x ? "x" : ""}" data-zone="${esc(K(b, z))}"><div><b>${esc(z)}</b><div class="who">${esc(ownerFor(b, z))}</div></div><div class="n">${o}</div><div class="b">${k ? k + " חסמים" : ""}</div><button class="addz" data-add="${esc(K(b, z))}" aria-label="משימה חדשה ב${esc(z)}">＋</button></div>`; }).join("")}</div>`).join("") + `</div>`;
   if (F.zone) { const [b, z] = F.zone.split("|"); h += `<h2 id="zl">בצלאל ${b} · ${esc(z)}</h2><div class="act" style="margin:0 0 10px"><button class="or" data-add="${esc(F.zone)}">+ משימה</button><button data-closezone>סגור</button></div>` + (L.filter(t => t.key === F.zone).sort((a, b) => rank(a) - rank(b) || isOpen(b) - isOpen(a)).map(card).join("") || '<div class="empty">אין משימות באזור הזה.</div>'); }
   $("#main").innerHTML = h; if (F.zone) document.getElementById("zl")?.scrollIntoView({ behavior: "smooth" });
 }
@@ -132,7 +132,7 @@ function vZone(L) {
   h += `<div class="act" style="margin:6px 0 0">${bs.map(b => `<button data-status="${b}">📊 סטטוס דירות${bs.length > 1 ? " · בצלאל " + b : ""}</button>`).join("")}</div>`;
   h += `<div class="tabs">${ks.map(k => { const [b, z] = k.split("|"); const n = L.filter(t => t.key === k && isOpen(t)).length; return `<button class="${F.zone === k ? "on" : ""}" data-tab="${esc(k)}">${multiB ? "בצלאל " + b + " · " : ""}${esc(z)} (${n})</button>`; }).join("")}</div>`;
   const ZL = L.filter(t => t.key === F.zone).sort((a, b) => rank(a) - rank(b) || isOpen(b) - isOpen(a));
-  h += `<div class="act" style="margin:0 0 12px">${F.view ? "" : `<button class="or" data-add="${esc(F.zone)}">+ משימה חדשה</button>`}</div>` + (ZL.map(card).join("") || '<div class="empty">אין משימות. לחצו "+ משימה חדשה".</div>');
+  h += `<div class="act" style="margin:0 0 12px">${F.view ? "" : `<button class="or big" data-add="${esc(F.zone)}">＋ משימה חדשה ב${esc(F.zone.split("|")[1] || "")}</button>`}</div>` + (ZL.map(card).join("") || '<div class="empty">אין משימות. לחצו "+ משימה חדשה".</div>');
   $("#main").innerHTML = h;
 }
 function vList(title, L, emptyMsg) { $("#main").innerHTML = `<h1>${title}</h1><div class="act" style="margin:4px 0 14px"><button data-panelclose>חזרה</button></div>` + (L.sort((a, b) => rank(a) - rank(b)).map(card).join("") || `<div class="empty">${emptyMsg}</div>`); }

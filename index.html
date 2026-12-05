@@ -39,8 +39,10 @@ h1{font-size:clamp(26px,5vw,36px);line-height:1.1;margin:0 0 4px}h2{font-size:22
 .board{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
 .bld{border:1px solid var(--line);border-radius:16px;overflow:hidden}
 .bld h3{margin:0;padding:12px 16px;background:var(--ink);color:#fff;font-size:18px}
-.zone{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;padding:12px 16px;border-top:1px solid var(--line);cursor:pointer}
+.zone{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;gap:10px;align-items:center;padding:12px 16px;border-top:1px solid var(--line);cursor:pointer}
 .zone:hover{background:var(--soft)}.zone .who{font-size:13px;color:var(--mut)}.zone .n{font-weight:800;font-size:20px}.zone .b{font-weight:800;color:var(--red);font-size:14px}
+.addz{min-height:40px;width:40px;padding:0;border-radius:50%;background:var(--or);border-color:var(--or);color:#fff;font-size:22px;line-height:1}.aptz .b{display:none}
+button.big{min-height:52px;font-size:18px;padding:8px 22px}
 .zone.x{border-inline-start:5px solid var(--tl)}
 .tabs{display:flex;gap:6px;overflow-x:auto;margin:10px 0 14px;padding-bottom:4px}.tabs button{flex:none;border-radius:999px}.tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 .task{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:10px;background:#fff}
@@ -79,7 +81,7 @@ dialog{border:0;border-radius:18px;padding:0;width:min(560px,94vw);max-height:90
 .elev{display:grid;gap:6px;margin-top:8px}.flr{display:grid;grid-template-columns:70px minmax(0,1fr);gap:8px;align-items:center}
 .fll{font-size:13px;font-weight:700;color:var(--mut)}.fla{display:flex;gap:6px}
 .apt{flex:1 1 0;min-height:52px;font-size:18px;font-weight:800;border:2px solid #fff;color:var(--ink)}.apt.a1,.apt.a2{color:#fff}.apt:disabled{cursor:default;opacity:1}
-@media(max-width:600px){.row2{grid-template-columns:1fr}.zone{grid-template-columns:minmax(0,1fr) auto}.zone .b{grid-column:1/-1}}
+@media(max-width:600px){.row2{grid-template-columns:1fr}.zone{grid-template-columns:minmax(0,1fr) auto auto}.zone .b{grid-column:1/-1;grid-row:2}}
 @media(prefers-reduced-motion:no-preference){.task{animation:in .25s ease both}@keyframes in{from{opacity:0;transform:translateY(6px)}}}
 </style>
 </head><body>
