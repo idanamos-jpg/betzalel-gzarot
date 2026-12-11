@@ -2,7 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/12.6.0/firebas
 import { getAuth, onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, getDoc, onSnapshot, setDoc, updateDoc, arrayUnion, arrayRemove, deleteDoc, getDocs, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
-import { BLDS, ZONES, ST, PRI, K, ALLKEYS, DEFZ, DEFT, TKW, PROFILES, SUPER } from "./shared.js?v=15";
+import { BLDS, ZONES, ST, PRI, K, ALLKEYS, DEFZ, DEFT, TKW, PROFILES, SUPER, cleanTitle, isJunkLine, headerCtx, sameTitle } from "./shared.js?v=16";
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -414,20 +414,28 @@ function aiPrompt(text, note = "") {
 - status: "חסם" אם המשימה תקועה וממתינה להחלטה/גורם אחר, או נאמר "חסם"/"להעלות לאמיל"; "בטיפול" אם נאמר שכבר מטפלים; אחרת "פתוח".
 - due: רק אם נאמר מועד מפורש (מחר, יום ראשון, 10.12). חשב תאריך מדויק לפי היום. אם אין מועד או שהוא לא חד-משמעי – השאר ריק. אל תמציא תאריכים.
 - focus: true רק אם נאמר "מוקד"/"לפוקוס".
-- notes: פרטים נוספים שנאמרו ולא נכנסו לכותרת. אל תמציא פרטים.${note}
+- notes: פרטים נוספים שנאמרו ולא נכנסו לכותרת. אל תמציא פרטים.
+- התעלם מכותרות, קווי הפרדה, תאריך הישיבה, נוכחים והערות 'לאימות'. משימה היא פעולה שמישהו צריך לבצע. אם שורה היא כותרת של יום או בניין, השתמש בה רק כהקשר (בניין ותאריך) למשימות שמתחתיה.
+- title בלי כוכביות, # או סימני עיצוב אחרים.${note}
 הטקסט:
 """${text}"""`;
 }
 function localParse(text) {
-  const parts = text.split(/\n|[.;!?](?:\s|$)|(?:^|\s)\d+[)]\s|,?\s(?:ובנוסף|וגם|בנוסף)\s/).map(s => s.trim()).filter(s => s.length > 3);
-  const ks = myKeys();
-  return parts.map(s => {
-    const b = /(?:בצלאל|בניין)\s*5/.test(s) && ks.some(k => k.startsWith("5|")) ? "5" : ks.some(k => k.startsWith("3|")) ? "3" : "5";
-    const z = /טופס 4|מכון התקנים|כיבוי|מעלית|יועץ/.test(s) ? "טופס 4" : /ספק|אספק|הזמנ|מדיד/.test(s) ? 'ספקים ולו"ז' : /לובי/.test(s) ? "לובי ראשי" : /מינוס 2|-2/.test(s) ? "מרתף -2" : /מרתף|חניון/.test(s) ? "מרתף -1" : /פיתוח|גינון|חצר|גדר/.test(s) ? "פיתוח" : "דירות";
-    const ow = Object.entries(PROFILES).find(([k, p]) => p.role !== "mgr" && s.includes(p.name));
-    const am = s.match(/דירה\s*(\d+)/);
-    return { owner: ow ? ow[0] : "", sub: am ? am[1] : "", title: s, bld: b, zone: z, priority: /דחוף|היום|קריטי/.test(s) ? "גבוהה" : "רגילה", status: /חסם|תקוע|מחכ/.test(s) ? "חסם" : "פתוח", due: "", notes: "" };
-  });
+  const lines = String(text).split(/\n/), multi = lines.filter(l => l.trim()).length >= 3, ks = myKeys(), out = [];
+  let ctx = { bld: "" }; // כותרת יום/בניין משמשת רק כהקשר למשימות שמתחתיה
+  for (const line of lines) {
+    if (isJunkLine(line, { long: multi })) { const h = headerCtx(line); if (h && h.bld) ctx = { bld: h.bld }; continue; }
+    const parts = line.split(/[.;!?](?:\s|$)|(?:^|\s)\d+[)]\s|,?\s(?:ובנוסף|וגם|בנוסף)\s/).map(s => s.trim()).filter(s => s.length > 3 && !isJunkLine(s, { long: false }));
+    for (const s of parts) {
+      const eb = (s.match(/(?:בצלאל|בניין)\s*(\d+)/) || [])[1] || ctx.bld;
+      const b = eb && ks.some(k => k.startsWith(eb + "|")) ? eb : ks.some(k => k.startsWith("3|")) ? "3" : "5";
+      const z = /טופס 4|מכון התקנים|כיבוי|מעלית|יועץ/.test(s) ? "טופס 4" : /ספק|אספק|הזמנ|מדיד/.test(s) ? 'ספקים ולו"ז' : /לובי/.test(s) ? "לובי ראשי" : /מינוס 2|-2/.test(s) ? "מרתף -2" : /מרתף|חניון/.test(s) ? "מרתף -1" : /פיתוח|גינון|חצר|גדר/.test(s) ? "פיתוח" : "דירות";
+      const ow = Object.entries(PROFILES).find(([k, p]) => p.role !== "mgr" && s.includes(p.name));
+      const am = s.match(/דירה\s*(\d+)/);
+      out.push({ owner: ow ? ow[0] : "", sub: am ? am[1] : "", title: s, bld: b, zone: z, priority: /דחוף|היום|קריטי/.test(s) ? "גבוהה" : "רגילה", status: /חסם|תקוע|מחכ/.test(s) ? "חסם" : "פתוח", due: "", notes: "" });
+    }
+  }
+  return out;
 }
 async function aiTasks(text, note = "") {
   for (const m of (aiModel ? [aiModel] : AI_MODELS)) {
@@ -445,11 +453,21 @@ function normTask(x) {
   const due = /^\d{4}-\d{2}-\d{2}$/.test(x.due || "") ? x.due : "";
   const subs = subsOf(b, z); const sx = String(x.sub || "").replace(/^דירה\s*/, "").trim(); const sub = subs.includes(sx) ? sx : "";
   const trade = tradesList().includes(x.trade) ? x.trade : classify((x.title || "") + " " + (x.notes || ""));
-  return { id: uid(), title: String(x.title || "").trim(), bld: b, zone: z, sub, trade, owner: (byProf || zoneOwner || {}).id || (ME.role === "mgr" ? "" : USER.email.toLowerCase()),
+  return { id: uid(), title: cleanTitle(x.title), bld: b, zone: z, sub, trade, owner: (byProf || zoneOwner || {}).id || (ME.role === "mgr" ? "" : USER.email.toLowerCase()),
     priority: PRI.includes(x.priority) ? x.priority : "רגילה", status: ["פתוח", "בטיפול", "חסם"].includes(x.status) ? x.status : "פתוח",
-    notes: String(x.notes || "").trim(), due, focus: ME.role === "mgr" && !!x.focus, created: today(), closedAt: "", blockedAt: x.status === "חסם" ? today() : "", _moved: moved };
+    notes: String(x.notes || "").replace(/\*+/g, "").trim(), due, focus: ME.role === "mgr" && !!x.focus, created: today(), closedAt: "", blockedAt: x.status === "חסם" ? today() : "", _moved: moved };
 }
-let AIP = [];
+/* סינון אחרי normTask: כותרות, קווים, "לאימות" וכו' לא נשמרים כמשימות */
+const prepTasks = list => (list || []).filter(x => !isJunkLine(x.title)).map(normTask).filter(t => t.title && !isJunkLine(t.title));
+/* כפילות: אותה כותרת מנורמלת באותו בניין וגזרה – מול משימות פתוחות ומול משימות קודמות באותו ייבוא */
+function dupOf(t, earlier) {
+  const key = K(t.bld, t.zone), same = o => (!t.sub || !o.sub || t.sub === o.sub) && sameTitle(o.title, t.title);
+  const ex = tasks.find(o => isOpen(o) && o.key === key && same(o)), pr = (earlier || []).find(o => !o._skip && K(o.bld, o.zone) === key && same(o));
+  const _dup = ex ? "קיימת כבר: " + ex.title : pr ? "מופיעה פעמיים בטקסט" : ""; return { _dup, _skip: !!_dup };
+}
+const markDups = L => { L.forEach((t, i) => Object.assign(t, dupOf(t, L.slice(0, i)))); return L; };
+const stripTmp = t => Object.fromEntries(Object.entries(t).filter(([k]) => !k.startsWith("_")));
+let AIP = [], AIS = { ai: true, save: null, cancel: null }; // save: שמירה מותאמת (צ'אט); ברירת מחדל – put לכל משימה
 function aiDlg() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   openDlg(`<h2>✨ משימה מהירה</h2><p class="sub">כתבו או אמרו מה צריך לעשות – אפשר כמה משימות ברצף. הבינה המלאכותית תשבץ כל משימה בבניין, בגזרה ובאחראי, ואתם מאשרים.</p>
@@ -468,21 +486,29 @@ function aiDlg() {
     const text = $("#aiT").value.trim(); if (!text) return $("#aiT").focus();
     e.target.disabled = true; e.target.textContent = "משבץ…"; $("#aiR").innerHTML = "";
     const r = await aiTasks(text); e.target.disabled = false; e.target.textContent = "✨ שבץ שוב";
-    AIP = r.list.map(normTask).filter(t => t.title);
+    AIP = markDups(prepTasks(r.list)); AIS = { ai: r.ai, save: null, cancel: null };
     if (!AIP.length) { $("#aiR").innerHTML = '<div class="note">לא זוהתה משימה. נסו לנסח שוב.</div>'; return; }
     aiList(r.ai);
   };
 }
-function aiList(ai) {
+function aiList(ai = AIS.ai) {
+  AIS.ai = ai;
+  const keep = AIP.filter(t => !t._skip), noOwn = keep.filter(t => !t.owner).length, noTr = keep.filter(t => !t.trade).length, dups = AIP.filter(t => t._dup).length;
+  const miss = v => `<span style="color:var(--red);font-weight:700">⚠️ ${v}</span>`;
   $("#aiR").innerHTML = `${ai ? "" : `<div class="note">הבינה המלאכותית לא זמינה כרגע – שובץ לפי מילות מפתח. בדקו לפני שמירה.<br><span dir="ltr" style="font-size:12px;color:var(--mut)">${esc(aiErr)}</span></div>`}<h2 style="margin-top:14px">${AIP.length} משימות לאישור</h2>` +
-    AIP.map((t, i) => `<div class="task"><div class="head"><div><div class="t">${esc(t.title)}</div><div class="meta">בצלאל ${esc(t.bld)} · <b>${esc(t.zone)}</b>${t.sub ? " · " + esc(subLabel(t.zone, t.sub)) : ""}${t.trade ? " · " + esc(t.trade) : ""} · ${esc(nameOf(t.owner) || "ללא אחראי")} · עדיפות ${esc(t.priority)}${t.due ? " · יעד " + dmy(t.due) : ""}${t.focus ? " · 📌 מוקד" : ""}</div>${t.notes ? `<div class="meta">${esc(t.notes)}</div>` : ""}${t._moved ? '<div class="meta" style="color:var(--red)">הגזרה הוחלפה לגזרה שמותרת לך</div>' : ""}</div><span class="st s${ST.indexOf(t.status)}">${esc(t.status)}</span></div>
-    <div class="acts"><button data-aied="${i}">עריכה</button><button data-aidel="${i}" style="color:var(--red)">הסר</button></div></div>`).join("") +
-    `<div class="act"><button class="or big" id="aiSave">✓ הוסף ${AIP.length > 1 ? "את כל ה-" + AIP.length : "משימה"}</button></div>`;
-  $("#aiSave").onclick = async () => { const L = AIP.map(({ _moved, ...t }) => t); $("#dlg").close(); for (const t of L) await put(t); toast(`נוספו ${L.length} משימות`); };
-  $("#aiR").querySelectorAll("[data-aidel]").forEach(b => b.onclick = () => { AIP.splice(+b.dataset.aidel, 1); AIP.length ? aiList(ai) : ($("#aiR").innerHTML = ""); });
-  $("#aiR").querySelectorAll("[data-aied]").forEach(b => b.onclick = () => { const { _moved, ...t } = AIP[+b.dataset.aied]; AIP.splice(+b.dataset.aied, 1); $("#dlg").close(); editDlg(t, null, true, () => aiReopen(ai)); });
+    (noOwn || noTr || dups ? `<div class="note" id="aiCnt">${[noOwn ? `<b style="color:var(--red)">${noOwn} בלי אחראי</b>` : "", noTr ? `<b style="color:var(--red)">${noTr} בלי מקצוע</b>` : "", dups ? `${dups} כפולות? (לא יישמרו אלא אם תבחרו)` : ""].filter(Boolean).join(", ")}</div>` : "") +
+    AIP.map((t, i) => `<div class="task" style="${t._skip ? "opacity:.55;" : ""}${!t._skip && (!t.owner || !t.trade) ? "border-color:#FCA5A5;" : ""}"><div class="head"><div><div class="t">${t._dup ? '<span class="st s2" style="margin-inline-end:6px">כפולה?</span>' : ""}${esc(t.title)}</div><div class="meta">בצלאל ${esc(t.bld)} · <b>${esc(t.zone)}</b>${t.sub ? " · " + esc(subLabel(t.zone, t.sub)) : ""} · ${t.trade ? esc(t.trade) : miss("ללא מקצוע")} · ${t.owner ? esc(nameOf(t.owner)) : miss("ללא אחראי")} · עדיפות ${esc(t.priority)}${t.due ? " · יעד " + dmy(t.due) : ""}${t.focus ? " · 📌 מוקד" : ""}</div>${t.notes ? `<div class="meta">${esc(t.notes)}</div>` : ""}${t._dup ? `<div class="meta">${esc(t._dup)}</div>` : ""}${t._moved ? '<div class="meta" style="color:var(--red)">הגזרה הוחלפה לגזרה שמותרת לך</div>' : ""}</div><span class="st s${ST.indexOf(t.status)}">${esc(t.status)}</span></div>
+    <div class="acts">${t._dup ? `<button data-aiskip="${i}">${t._skip ? "שמור בכל זאת" : "אל תשמור"}</button>` : ""}<button data-aied="${i}">עריכה</button><button data-aidel="${i}" style="color:var(--red)">הסר</button></div></div>`).join("") +
+    `<div class="act"><button class="or big" id="aiSave" ${keep.length ? "" : "disabled"}>✓ הוסף ${keep.length > 1 ? "את כל ה-" + keep.length : keep.length ? "משימה" : "(אין משימות לשמירה)"}</button></div>`;
+  $("#aiSave").onclick = async () => { const L = AIP.filter(t => !t._skip).map(stripTmp), save = AIS.save; AIP = []; $("#dlg").close();
+    if (save) return save(L); for (const t of L) await put(t); toast(`נוספו ${L.length} משימות`); };
+  $("#aiR").querySelectorAll("[data-aiskip]").forEach(b => b.onclick = () => { const t = AIP[+b.dataset.aiskip]; t._skip = !t._skip; aiList(); });
+  $("#aiR").querySelectorAll("[data-aidel]").forEach(b => b.onclick = () => { AIP.splice(+b.dataset.aidel, 1); AIP.length ? aiList() : ($("#aiR").innerHTML = ""); });
+  $("#aiR").querySelectorAll("[data-aied]").forEach(b => b.onclick = () => { const i = +b.dataset.aied, t = stripTmp(AIP[i]); $("#dlg").close();
+    editDlg(t, null, true, () => aiReopen(), null, n => { AIP[i] = Object.assign(n, dupOf(n, AIP.slice(0, i))); }); });
 }
-function aiReopen(ai) { if (!AIP.length) return; openDlg(`<h2>✨ משימה מהירה</h2><div id="aiR"></div><div class="act"><button id="aiX">סגור</button></div>`); $("#aiX").onclick = () => $("#dlg").close(); aiList(ai); }
+$("#dlg").addEventListener("cancel", () => { if (AIP.length && AIS.cancel) { const c = AIS.cancel; AIS.cancel = null; AIP = []; c(); } });
+function aiReopen() { if (!AIP.length) return; openDlg(`<h2>✨ משימות לאישור</h2><div id="aiR"></div><div class="act"><button id="aiX">ביטול</button></div>`); $("#aiX").onclick = () => { $("#dlg").close(); if (AIS.cancel) AIS.cancel(); }; aiList(); }
 
 /* ================= צ'אט הכנסת משימות – בסגנון Notesapp ================= */
 const CH = { ctx: { b: "", z: "", sub: "" }, pending: [], sys: [], pv: { items: [], idx: 0 }, stick: true };
@@ -550,12 +576,12 @@ function applyCtx(t) {
 async function placeTasks(text, imgsByTask) {
   // imgsByTask: [{ text, imgs:[{data,w,h}], trade }]  – כל פריט עם תמונות הוא משימה אחת
   const c = CH.ctx, ctxNote = c.b ? `\nההקשר הנוכחי של המשתמש: בניין ${c.b}${c.z ? `, גזרה "${c.z}"` : ""}${c.sub ? `, ${isApt(c.z) ? "דירה" : "תת-גזרה"} ${c.sub}` : ""}. שבץ לשם כל משימה שבה לא נאמר במפורש בניין/גזרה/דירה אחרים.` : "";
-  const out = [];
+  const out = []; let usedAi = true;
   const one = async (txt, forceSingle) => {
     if (!txt.trim()) return [];
-    const r = await aiTasks(txt, ctxNote); let L = r.list.map(normTask).filter(t => t.title);
+    const r = await aiTasks(txt, ctxNote); usedAi = usedAi && r.ai; let L = prepTasks(r.list);
     if (!r.ai && c.z) L = L.map(t => { if (myKeys().includes(K(c.b, c.z))) { t.bld = c.b; t.zone = c.z; } return t; });
-    if (forceSingle && L.length > 1) { const a = L[0]; a.title = txt.trim().slice(0, 120); L = [a]; }
+    if (forceSingle && L.length > 1) { const a = L[0]; a.title = cleanTitle(txt).slice(0, 120); L = [a]; }
     return L.map(t => { applyCtx(t); if (c.z && t.bld === c.b && t.zone === c.z && !t.sub && c.sub) t.sub = c.sub; if (!t.trade) t.trade = classify(t.title); return t; });
   };
   if (text) out.push(...(await one(text, false)));
@@ -566,9 +592,22 @@ async function placeTasks(text, imgsByTask) {
     if (it.trade) t.trade = it.trade;
     t._imgs = it.imgs; out.push(t);
   }
+  // טקסט שמייצר יותר מ-3 משימות, או שיש בו כפילות – רשימת אישור לפני שמירה (כמו במשימה מהירה)
+  if (text && !(imgsByTask || []).length) {
+    if (!out.length) { CH.sys = ["לא זוהתה משימה בטקסט (כותרות, קווים ושורות ישיבה מסוננים)."]; return []; }
+    markDups(out);
+    if (out.length > 3 || out.some(t => t._dup)) return new Promise(res => {
+      AIP = out; AIS = { ai: usedAi, save: async L => { res(await saveChatTasks(L)); renderChat(); }, cancel: () => { if (!$("#cIn").value.trim()) { $("#cIn").value = text; growC(); } res([]); } };
+      openDlg(`<h2>✨ ${out.length} משימות מהטקסט</h2><p class="sub">בדקו, ערכו או הסירו לפני השמירה. כפולות מסומנות ולא נשמרות אלא אם תבחרו.</p><div id="aiR"></div><div class="act"><button id="aiX">ביטול</button></div>`);
+      $("#aiX").onclick = () => { $("#dlg").close(); AIS.cancel(); }; aiList(usedAi);
+    });
+  }
+  return saveChatTasks(out);
+}
+async function saveChatTasks(out) {
   const me = USER.email.toLowerCase(), saved = [];
   for (const t0 of out) {
-    const { _moved, _imgs, ...t } = t0; t.createdBy = me; t.at = Date.now(); t.photos = [];
+    const { _imgs, ...rest } = t0, t = stripTmp(rest); t.createdBy = me; t.at = Date.now(); t.photos = [];
     t.key = K(t.bld, t.zone);
     for (const im of _imgs || []) { const pid = "p" + uid().slice(1); try { await setDoc(doc(db, "gz_photos", pid), { task: t.id, key: t.key, data: im.data, w: im.w, h: im.h, at: Date.now(), by: me }); PHOTOS[pid] = im.data; t.photos.push(pid); } catch (e) { toast("התמונה לא נשמרה – " + (e.code || "")); } }
     await put(t); saved.push(t);
@@ -768,7 +807,7 @@ function planAiDlg() {
     try {
       const m = await import("./bridge.js?v=6");
       const res = await m.sendToZones({ title: `לו"ז שבועי בצלאל ${PL.b}`, week: PL.ws, items: lines.map(x => ({ text: x, trade: "", blob: null, done: false, hintBld: PL.b, extra: { source: "plan-text" } })), onProgress: s => { $("#paR").textContent = s; } });
-      $("#dlg").close(); toast(`נוספו ${res.length} משימות ללו"ז`); PL.view = "week"; render();
+      $("#dlg").close(); toast(`נוספו ${res.length} משימות ללו"ז${(res.skipped || []).length ? ` · ${res.skipped.length} שורות סוננו (כותרות/כפולות)` : ""}`); PL.view = "week"; render();
     } catch (x) { $("#paR").textContent = "נכשל: " + (x.message || x.code); e.target.disabled = false; }
   };
 }
@@ -822,7 +861,7 @@ async function enableBell() {
 }
 /* ---------- דיאלוגים ---------- */
 function openDlg(h) { $("#dlgb").innerHTML = h; $("#dlg").showModal(); }
-function editDlg(t, preset, fresh, onDone, planInit) {
+function editDlg(t, preset, fresh, onDone, planInit, onSubmit) {
   const isNew = !t || !!fresh; const myKeys = ME.role === "mgr" ? allKeys() : ME.keys;
   const [pb, pz] = (preset || myKeys[0]).split("|");
   t = t || { id: uid(), title: "", bld: pb, zone: pz, sub: F.sub && preset === F.zone ? F.sub : "", trade: F.tr && preset === F.zone ? F.tr : "", owner: ME.role === "mgr" ? "" : USER.email.toLowerCase(), priority: "רגילה", status: "פתוח", notes: "", due: "", focus: false, created: today(), closedAt: "", blockedAt: "" };
@@ -830,15 +869,18 @@ function editDlg(t, preset, fresh, onDone, planInit) {
   openDlg(`<h2>${isNew ? "משימה חדשה" : "עריכת משימה"}</h2>
   <div class="fld"><label>כותרת</label><input id="fT" value="${esc(t.title)}" placeholder="מה צריך לעשות"></div>
   <div class="row2"><div class="fld"><label>בניין</label><select id="fB" ${blds.length < 2 ? "disabled" : ""}>${blds.map(b => `<option value="${b}" ${t.bld === b ? "selected" : ""}>בצלאל ${b}</option>`).join("")}</select></div><div class="fld"><label>אזור</label><select id="fZ"></select></div></div>
-  <div class="row2"><div class="fld" id="fSubW"><label>תת-גזרה</label><select id="fSub"></select></div><div class="fld"><label>מקצוע</label><select id="fTr"><option value="">— ללא —</option>${[...new Set([...tradesList(), ...(t.trade ? [t.trade] : [])])].map(x => `<option ${t.trade === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></div></div>
-  <div class="row2"><div class="fld"><label>אחראי</label><select id="fO"></select></div><div class="fld"><label>עדיפות</label><select id="fP">${PRI.map(p => `<option ${t.priority === p ? "selected" : ""}>${p}</option>`).join("")}</select></div></div>
+  <div class="row2"><div class="fld" id="fSubW"><label>תת-גזרה</label><select id="fSub"></select></div><div class="fld"><label>מקצוע *</label><select id="fTr" required><option value="">— בחרו מקצוע —</option>${[...new Set([...tradesList(), ...(t.trade ? [t.trade] : [])])].map(x => `<option ${t.trade === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></div></div>
+  <div class="row2"><div class="fld"><label>אחראי *</label><select id="fO" required></select></div><div class="fld"><label>עדיפות</label><select id="fP">${PRI.map(p => `<option ${t.priority === p ? "selected" : ""}>${p}</option>`).join("")}</select></div></div>
   <div class="row2"><div class="fld"><label>סטטוס</label><select id="fS">${ST.map(s => `<option ${t.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></div><div class="fld"><label>יעד</label><input type="date" id="fD" value="${esc(t.due)}"></div></div>
   <div class="fld"><label>הערות שטח</label><textarea id="fN">${esc(t.notes)}</textarea></div>
   <div class="fld"><label>📅 לו"ז שבועי</label><div class="row2"><select id="fW"></select><div class="chips" id="fDays"></div></div></div>
   <div class="act"><button class="pri" id="fSave">שמור</button><button id="fCancel">ביטול</button>${isNew ? "" : `<button id="fDel" style="color:var(--red);margin-inline-start:auto">מחק</button>`}</div>`);
   const fillZ = () => { const b = $("#fB").value; $("#fZ").innerHTML = myKeys.filter(k => k.startsWith(b + "|")).map(k => k.split("|")[1]).map(z => `<option ${t.zone === z ? "selected" : ""}>${esc(z)}</option>`).join(""); fillO(); fillS(); };
   const fillS = () => { const b = $("#fB").value, z = $("#fZ").value, L = subsOf(b, z); $("#fSubW").hidden = !L.length; $("#fSub").innerHTML = `<option value="">— כללי (כל ${esc(z)}) —</option>` + L.map(x => `<option value="${esc(x)}" ${t.sub === x ? "selected" : ""}>${esc(subLabel(z, x))}</option>`).join(""); };
-  const fillO = () => { const k = K($("#fB").value, $("#fZ").value); const c = ROSTER.filter(r => r.role === "mgr" || (r.keys || []).includes(k)); const def = c.some(r => r.id === t.owner) ? t.owner : (c.find(r => r.role !== "mgr") || c[0] || {}).id; $("#fO").innerHTML = c.map(r => `<option value="${esc(r.id)}" ${def === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join(""); };
+  const fillO = () => { const k = K($("#fB").value, $("#fZ").value); const c = ROSTER.filter(r => r.role === "mgr" || (r.keys || []).includes(k)); const mgr = ME.role === "mgr";
+    // אחראי חובה. "ללא אחראי" – בחירה מפורשת, רק למנהל. משימה קיימת בלי אחראי – לא מסמנים מראש, כדי שהמנהל יחליט.
+    const def = c.some(r => r.id === t.owner) ? t.owner : (!isNew && !t.owner) ? "" : (c.find(r => r.role !== "mgr") || c[0] || {}).id;
+    $("#fO").innerHTML = `<option value="">— בחרו אחראי —</option>${mgr ? `<option value="-">ללא אחראי (החלטת מנהל)</option>` : ""}` + c.map(r => `<option value="${esc(r.id)}" ${def === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join(""); };
   const ws0 = weekOfD(new Date()); let fw = (planInit && planInit.week) || t.week || "";
   const wopts = [...new Set([fw, ws0, addD(ws0, 7), addD(ws0, 14)].filter(Boolean))];
   let fdays = t.week === fw && Array.isArray(t.days) ? [...t.days] : [false, false, false, false, false, false];
@@ -848,11 +890,13 @@ function editDlg(t, preset, fresh, onDone, planInit) {
   fillZ(); $("#fB").onchange = fillZ; $("#fZ").onchange = () => { fillO(); fillS(); }; $("#fCancel").onclick = () => { $("#dlg").close(); if (onDone) onDone(); };
   if ($("#fDel")) $("#fDel").onclick = () => { if ($("#fDel").dataset.sure) { $("#dlg").close(); del(t.id); } else { $("#fDel").dataset.sure = 1; $("#fDel").textContent = "לחצו שוב למחיקה"; } };
   $("#fT").onblur = () => { if (!$("#fTr").value) { const c = classify($("#fT").value); if (c) $("#fTr").value = c; } };
-  $("#fSave").onclick = () => { const title = $("#fT").value.trim(); if (!title) return $("#fT").focus(); const s = $("#fS").value;
-    const n = { ...t, title, bld: $("#fB").value, zone: $("#fZ").value, sub: $("#fSubW").hidden ? "" : $("#fSub").value, trade: $("#fTr").value, owner: $("#fO").value || "", priority: $("#fP").value, status: s, due: $("#fD").value, notes: $("#fN").value.trim() };
+  $("#fSave").onclick = () => { const title = cleanTitle($("#fT").value); if (!title) return $("#fT").focus(); const s = $("#fS").value;
+    if (!$("#fTr").value) { toast("בחרו מקצוע"); return $("#fTr").focus(); }
+    if (!$("#fO").value) { toast(ME.role === "mgr" ? 'בחרו אחראי (או "ללא אחראי")' : "בחרו אחראי"); return $("#fO").focus(); }
+    const n = { ...t, title, bld: $("#fB").value, zone: $("#fZ").value, sub: $("#fSubW").hidden ? "" : $("#fSub").value, trade: $("#fTr").value, owner: $("#fO").value === "-" ? "" : $("#fO").value, priority: $("#fP").value, status: s, due: $("#fD").value, notes: $("#fN").value.trim() };
     if (s === "הושלם" && t.status !== "הושלם") n.closedAt = today(); if (s !== "הושלם") n.closedAt = ""; if (s === "חסם" && t.status !== "חסם") n.blockedAt = today();
     const dd = DS6.map((_, i) => !!(document.querySelector(`[data-fd="${i}"]`) || {}).checked); if (fw && dd.some(Boolean)) { n.week = fw; n.days = dd; } else { n.week = ""; n.days = []; }
-    $("#dlg").close(); put(n); toast("נשמר"); if (onDone) onDone(); };
+    $("#dlg").close(); if (onSubmit) onSubmit(n); else { put(n); toast("נשמר"); } if (onDone) onDone(); };
 }
 function msgDlg(title, text) {
   openDlg(`<h2>${title}</h2><div class="msg">${esc(text)}</div><div class="act"><button class="or" id="mCopy">העתק הודעה</button><a href="https://wa.me/?text=${encodeURIComponent(text)}" target="_blank" rel="noopener"><button>וואטסאפ</button></a><button id="mClose">סגור</button></div>`);

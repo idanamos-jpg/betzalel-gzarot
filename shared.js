@@ -25,3 +25,47 @@ export const PROFILES = {
   asad: { name: "אסאד", title: "בצלאל 5 · בניהול אוסיד", desc: "עובד יחד עם אוסיד, בניהולו", role: "zone", keys: [K("5", "דירות"), K("5", "מרתף -1"), K("5", "מרתף -2")] }
 };
 export const SUPER = ["idanamos@gmail.com"];
+
+/* ---------- ייבוא טקסט: ניקוי כותרות וסינון שורות שאינן משימות ---------- */
+const HE = "֐-׿";
+// מסיר * ו-** (markdown), # של כותרות, תבליטים בתחילת שורה ורווחים כפולים
+export function cleanTitle(s) {
+  return String(s ?? "").replace(/\*+/g, "").replace(/#+(?!\d)/g, "").replace(/^\s*(?:[-•▪◦·–—]+|\d{1,2}\s*[.)])\s+/, "").replace(/\s+/g, " ").trim();
+}
+const SEP = /^[\s━─═\-_=*–—•·.|]+$/;
+const PREFIX = new RegExp(`^(?:ישיבה|נוכחים|סיכום|אבני דרך|הנחיות|לאימות)(?![${HE}])`);
+const BLD = "(?:בצלאל|בניין|בנין)\\s*\\d+";
+const DAYHEAD = new RegExp(`^יום\\s+[${HE}'׳"]+(?:\\s+[\\d./]+)?\\s*(?:[-–—|:,]\\s*${BLD})?\\s*:?$`);
+const NUMHEAD = new RegExp(`^\\d+\\s*[.)]\\s*${BLD}\\s*(?:[-–—:|]\\s*(.*))?$`);
+/**
+ * true אם השורה אינה משימה: קו הפרדה, שורה שכולה מודגשת (** או *), כותרת ישיבה/נוכחים/סיכום/אבני דרך/הנחיות/לאימות,
+ * כותרת יום ("יום שישי – בצלאל 5"), כותרת ממוספרת ("1. בצלאל 5 – מערכות"), או שורה ארוכה מ-180 תווים (פסקת הסבר).
+ * opts.long=false מבטל את בדיקת האורך (הכתבה קולית ארוכה בלי שורות).
+ */
+export function isJunkLine(s, opts = {}) {
+  const raw = String(s ?? "").trim();
+  if (!raw || SEP.test(raw)) return true;
+  if (/^\*{1,2}[^*]+\*{1,2}\s*:?$/.test(raw) || /^_[^_]+_$/.test(raw)) return true;
+  const c = cleanTitle(raw);
+  if (c.length < 3) return true;
+  if (PREFIX.test(c) || DAYHEAD.test(c)) return true;
+  const m = raw.replace(/[*#]+/g, "").trim().match(NUMHEAD); if (m && (!m[1] || m[1].split(/\s+/).length <= 6) && !/דירה\s*\d/.test(c)) return true;
+  if (new RegExp(`^${BLD}\\s*:?$`).test(c)) return true;
+  if (opts.long !== false && c.length > 180) return true;
+  return false;
+}
+/** הקשר מכותרת (יום/בניין) – לשיבוץ המשימות שמתחתיה. מחזיר { bld, day } או null */
+const DAYW = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי"];
+export function headerCtx(s) {
+  const c = cleanTitle(s); if (!c || PREFIX.test(c)) return null;
+  const b = c.match(/(?:בצלאל|בניין|בנין)\s*(\d+)/), d = c.match(new RegExp(`^יום\\s+(${DAYW.join("|")})(?![${HE}])`));
+  if (!b && !d) return null;
+  return { bld: b ? b[1] : "", day: d ? DAYW.indexOf(d[1]) : -1 };
+}
+/** נרמול כותרת להשוואת כפילויות */
+export const normTitle = s => cleanTitle(s).replace(/["'׳״`.,;:!?()\[\]{}\-–—]/g, " ").replace(/\s+/g, " ").trim();
+/** האם שתי כותרות הן אותה משימה (זהות אחרי נרמול, או אחת מכילה את השנייה כשהקצרה ארוכה מ-12 תווים) */
+export function sameTitle(a, b) {
+  const x = normTitle(a), y = normTitle(b); if (!x || !y) return false; if (x === y) return true;
+  const [s, l] = x.length <= y.length ? [x, y] : [y, x]; return s.length >= 12 && l.includes(s);
+}
