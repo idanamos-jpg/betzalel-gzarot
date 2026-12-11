@@ -67,10 +67,25 @@ export function headerCtx(s) {
 }
 /** נרמול כותרת להשוואת כפילויות */
 export const normTitle = s => cleanTitle(s).replace(/["'׳״`.,;:!?()\[\]{}\-–—]/g, " ").replace(/\s+/g, " ").trim();
-/** האם שתי כותרות הן אותה משימה (זהות אחרי נרמול, או אחת מכילה את השנייה כשהקצרה ארוכה מ-12 תווים) */
+/* השוואת כותרות "בערך זהות": מילים אחרי הסרת אותיות שימוש (ו/ה/ב/ל/מ/ש/כ) ומילים כלליות.
+   מספרים (דירה, קומה, בניין) חייבים להתאים – "דירה 11" ו"דירה 12" לעולם לא כפולות. */
+const STOP = new Set(["את", "עם", "של", "על", "אל", "עד", "גם", "כל", "או", "יש", "אין", "לפני", "אחרי", "בצלאל", "בניין", "בנין", "דירה", "דירות", "קומה", "קומות", "אחראי", "אחראית", "אחראים"]);
+const SYN = { "שנייה": "חוזרת", "שניה": "חוזרת", "נוספת": "חוזרת", "סיום": "השלמה", "השלמת": "השלמה", "התקנה": "התקנת", "הרכבת": "התקנת", "מכונה": "מכונת" };
+const stem = w => { if (SYN[w]) return SYN[w]; w = w.replace(/^(?:ו|ה|ב|ל|מ|ש|כ)(?=[\u05D0-\u05EA]{2,})/, ""); w = w.replace(/ות$/, "ה"); return SYN[w] || w; };
+function titleSig(s) {
+  const n = normTitle(s).replace(/(\d)\s*-\s*(\d)/g, "$1-$2");
+  const nums = [...new Set((n.match(/\d+(?:-\d+)?/g) || []))].sort().join(",");
+  const words = new Set(n.replace(/\d+(?:-\d+)?/g, " ").split(/\s+/).filter(w => w.length > 1 && !STOP.has(w)).map(stem).filter(w => w.length > 1 && !STOP.has(w)));
+  return { nums, words };
+}
+/** האם שתי כותרות הן אותה משימה: זהות אחרי נרמול, או מספרים זהים ומילים דומות (חפיפה של 60% לפחות, או אחת מוכלת בשנייה – 2 מילים ומעלה, והשנייה מוסיפה עד 2 מילים) */
 export function sameTitle(a, b) {
   const x = normTitle(a), y = normTitle(b); if (!x || !y) return false; if (x === y) return true;
-  const [s, l] = x.length <= y.length ? [x, y] : [y, x]; return s.length >= 12 && l.includes(s);
+  const A = titleSig(a), B = titleSig(b); if (A.nums !== B.nums) return false;
+  const inter = [...A.words].filter(w => B.words.has(w)).length, uni = new Set([...A.words, ...B.words]).size;
+  if (!uni) return false;
+  const small = Math.min(A.words.size, B.words.size), large = Math.max(A.words.size, B.words.size);
+  return inter / uni >= 0.6 || (small >= 2 && inter === small && large - small <= 2); // מוכלת – רק כשהארוכה מוסיפה עד 2 מילים
 }
 
 /* ---------- תמונות: גרסה מלאה (צלע 1280, עד ~250KB) + thumb (צלע 320, עד ~25KB) ---------- */

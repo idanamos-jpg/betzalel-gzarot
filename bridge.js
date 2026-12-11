@@ -147,7 +147,7 @@ export async function sendToZones({ title = "", items = [], week = "", onProgres
       if (!dd.some(Boolean) && it.ctxDay >= 0) dd = [0, 1, 2, 3, 4, 5].map(k => k === it.ctxDay);
       if (dd.some(Boolean)) { t.week = week; t.days = dd; } }
     // כפילות מול משימה פתוחה באותו בניין וגזרה, או מול משימה קודמת באותו ייבוא – לא נשמרת (בלי תמונה)
-    const dup = !it.blob && W.open.find(o => o.key === key && (!t.sub || !o.sub || o.sub === t.sub) && sameTitle(o.title, t.title));
+    const dup = !it.blob && W.open.find(o => o.bld === t.bld && (!t.sub || !o.sub || o.sub === t.sub || o.zone !== t.zone) && sameTitle(o.title, t.title));
     if (dup) { skipped.push({ i: it._i, text: t.title, why: "כפולה: " + dup.title }); continue; }
     onProgress(`שומר ${i + 1}/${items.length}…`);
     if (it.blob) { try { const im = await shrink(it.blob); const pid = uid("p"); await setDoc(doc(db, "gz_photos", pid), { task: t.id, key, data: im.data, thumb: im.thumb, w: im.w, h: im.h, at: Date.now(), by: email }); t.photos.push(pid); } catch (e) { console.warn("photo", e); } }

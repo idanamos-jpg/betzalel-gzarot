@@ -521,10 +521,11 @@ function normTask(x) {
 }
 /* סינון אחרי normTask: כותרות, קווים, "לאימות" וכו' לא נשמרים כמשימות */
 const prepTasks = list => (list || []).filter(x => !isJunkLine(x.title)).map(normTask).filter(t => t.title && !isJunkLine(t.title));
-/* כפילות: אותה כותרת מנורמלת באותו בניין וגזרה – מול משימות פתוחות ומול משימות קודמות באותו ייבוא */
+/* כפילות: כותרת דומה (sameTitle – מילים דומות ואותם מספרים) באותו בניין, גם אם שובצה לגזרה אחרת –
+   מול כל המשימות הפתוחות ומול משימות קודמות באותו ייבוא */
 function dupOf(t, earlier) {
-  const key = K(t.bld, t.zone), same = o => (!t.sub || !o.sub || t.sub === o.sub) && sameTitle(o.title, t.title);
-  const ex = tasks.find(o => isOpen(o) && o.key === key && same(o)), pr = (earlier || []).find(o => !o._skip && K(o.bld, o.zone) === key && same(o));
+  const same = o => o.bld === t.bld && (!t.sub || !o.sub || t.sub === o.sub || o.zone !== t.zone) && sameTitle(o.title, t.title);
+  const ex = tasks.find(o => isOpen(o) && same(o)), pr = (earlier || []).find(o => !o._skip && same(o));
   const _dup = ex ? "קיימת כבר: " + ex.title : pr ? "מופיעה פעמיים בטקסט" : ""; return { _dup, _skip: !!_dup };
 }
 const markDups = L => { L.forEach((t, i) => Object.assign(t, dupOf(t, L.slice(0, i)))); return L; };
