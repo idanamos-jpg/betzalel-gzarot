@@ -1,4 +1,4 @@
-const C="betzalel-v25";const SHELL=["./","index.html","app.js?v=25","export.js?v=1","firebase-config.js","manifest.webmanifest","icon-192.png","icon-512.png"];
+const C="betzalel-v26";const SHELL=["./","index.html","app.js?v=26","export.js?v=1","firebase-config.js","manifest.webmanifest","icon-192.png","icon-512.png"];
 // התראות בוקר (Firebase Cloud Messaging) – הודעות עם notification מוצגות אוטומטית
 try {
   importScripts("https://www.gstatic.com/firebasejs/12.6.0/firebase-app-compat.js", "https://www.gstatic.com/firebasejs/12.6.0/firebase-messaging-compat.js");
