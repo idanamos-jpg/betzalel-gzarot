@@ -47,6 +47,8 @@ button.big{min-height:52px;font-size:18px;padding:8px 22px}
 .tabs{display:flex;gap:6px;overflow-x:auto;margin:10px 0 14px;padding-bottom:4px}.tabs button{flex:none;border-radius:999px}.tabs button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
 .task{border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:10px;background:#fff}
 .task.blk{border-color:#FCA5A5;background:#FEF2F2}.task.done{opacity:.6}
+.dupt{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:12px;margin-top:8px;cursor:pointer}.dupt.on{border-color:var(--ok);background:#F0FDF4}
+.dupt>span{display:flex;flex-direction:column;min-width:0}.dupt input{width:auto;min-height:0;margin-top:5px;flex:none}.dupt .keep{font-weight:700}.dupt.on .keep{color:var(--ok)}.dd{background:#FEF3C7;border-radius:4px;padding:0 3px}
 .task .t{font-weight:600;font-size:17px}.task .meta{font-size:13px;color:var(--mut);margin-top:2px}
 .task .acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}.task .acts button{min-height:38px;font-size:14px;padding:4px 10px}
 .st{font-size:13px;font-weight:800;border-radius:999px;padding:2px 10px;white-space:nowrap}
@@ -186,6 +188,6 @@ body.chat-on{overflow:hidden}body.chat-on .bar{display:none}
 <button data-act="focus"><span>📌</span>מוקד אמיל</button>
 </nav>
 <dialog id="dlg"><div class="dlg" id="dlgb"></div></dialog>
-<script type="module" src="app.js?v=21"></script>
+<script type="module" src="app.js?v=22"></script>
 <script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}))</script>
 </body></html>

@@ -1,1 +1,1 @@
-{ "name": "gz-tools", "private": true, "type": "module", "dependencies": { "@google-cloud/firestore": "7.11.0", "google-auth-library": "9.15.1" } }
+{ "name": "gz-tools", "private": true, "type": "module", "scripts": { "test": "node --test", "find-dups": "node find-dups.mjs" }, "dependencies": { "@google-cloud/firestore": "7.11.0", "google-auth-library": "9.15.1" } }
