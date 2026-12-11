@@ -11,8 +11,9 @@ const rows = [];
 for (const d of snap.docs) {
   const t = d.data(), title = String(t.title ?? '');
   const why = [];
-  if (isJunkLine(title)) why.push(title.length > 180 ? 'ארוכה מ-180' : 'כותרת/קו/שורת ישיבה');
+  if (isJunkLine(title)) why.push(title.length > 180 ? 'ארוכה מ-180' : 'כותרת/קו/שורת רקע');
   if (/[*#]/.test(title)) why.push('מכילה * או #');
+  if (/^\s*[-•]\s/.test(title)) why.push('מתחילה בתבליט');
   if (why.length) rows.push({ id: d.id, title, clean: cleanTitle(title), bld: t.bld ?? '', zone: t.zone ?? '', owner: t.owner ?? '', status: t.status ?? '', created: t.created ?? '', why: why.join(' + ') });
 }
 rows.sort((a, b) => (a.bld + a.zone + a.created).localeCompare(b.bld + b.zone + b.created));
