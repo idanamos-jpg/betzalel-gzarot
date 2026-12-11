@@ -41,7 +41,8 @@ const isMgr = () => ME && ME.role === "mgr" && !F.view;
 const viewer = () => !F.view ? ME : F.view.startsWith("p:") ? { id: F.view, ...PROFILES[F.view.slice(2)] } : ROSTER.find(r => r.id === F.view);
 const vkeys = () => (viewer() || {}).keys || [];
 const canSee = t => isMgr() || (ME && ME.ctl && !F.view) || vkeys().includes(t.key);
-const canEdit = t => !F.view && ME && (ME.role === "mgr" || ME.keys.includes(t.key));
+// מנהל ממשיך לערוך גם במצב "צפה כ…" (פותח ומטפל במשימות של האחראי); אחראי גזרה – רק בגזרות שלו
+const canEdit = t => !!ME && (ME.role === "mgr" || (!F.view && (ME.keys || []).includes(t.key)));
 const isOpen = t => t.status !== "הושלם";
 const rank = t => (t.status === "חסם" ? 0 : 1) * 10 + (t.focus ? 0 : 1) * 5 + PRI.indexOf(t.priority);
 const nameOf = em => (ROSTER.find(r => r.id === em) || {}).name || em || "";
@@ -59,7 +60,7 @@ function taskDiff(t, base) {
 async function put(t, base = tasks.find(x => x.id === t.id)) {
   t.key = K(t.bld, t.zone);
   try {
-    if (!base) { t.updated = today(); t.updatedBy = USER.email; await setDoc(doc(db, "gz_tasks", t.id), t); return; }
+    if (!base) { t.updated = today(); t.updatedBy = USER.email; t.createdBy = t.createdBy || USER.email.toLowerCase(); t.created = t.created || today(); t.at = t.at || Date.now(); await setDoc(doc(db, "gz_tasks", t.id), t); return; }
     const up = taskDiff(t, base); if (!Object.keys(up).length) return;
     up.updated = today(); up.updatedBy = USER.email;
     await updateDoc(doc(db, "gz_tasks", t.id), up);
@@ -213,19 +214,24 @@ function vZone(L) {
   const v = viewer(); const ks = v.keys || []; if (!ks.includes(F.zone)) { F.zone = ks[0] || ""; F.sub = ""; }
   if (!ks.length) { $("#main").innerHTML = `<h1>${esc(v.name)}</h1><div class="note">עדיין לא שויכו ${F.view ? "לו" : "לך"} גזרות. ${F.view ? 'משייכים במסך "גזרות ואחראים".' : "בקשו מעידן לשייך."}</div>`; return; }
   const multiB = new Set(ks.map(k => k.split("|")[0])).size > 1;
-  let h = (F.view ? `<div class="note">מצב צפייה: כך ${esc(v.name)} רואה את האפליקציה. עריכה כבויה.</div>` : "") + `<h1>${esc(v.name)} – ${esc(v.title)}</h1><p class="sub">${esc(v.desc)}</p>` + kpis(L);
+  let h = (F.view ? `<div class="note">מצב צפייה: כך ${esc(v.name)} רואה את האפליקציה. ${ME.role === "mgr" ? "כמנהל אפשר לפתוח כל משימה, לעדכן ולערוך." : "עריכה כבויה."}</div>` : "") + `<h1>${esc(v.name)} – ${esc(v.title)}</h1><p class="sub">${esc(v.desc)}</p>` + kpis(L);
   const bs = [...new Set(ks.map(k => k.split("|")[0]))];
   h += `<div class="act" style="margin:6px 0 0">${bs.map(b => `<button data-status="${b}">📊 סטטוס דירות${bs.length > 1 ? " · בצלאל " + b : ""}</button>`).join("")}</div>`;
   h += `<div class="tabs">${ks.map(k => { const [b, z] = k.split("|"); const n = L.filter(t => t.key === k && isOpen(t)).length; return `<button class="${F.zone === k ? "on" : ""}" data-tab="${esc(k)}">${multiB ? "בצלאל " + b + " · " : ""}${esc(z)} (${n})</button>`; }).join("")}</div>`;
   const ZL = zoneTasks(L, F.zone); const [zb, zz] = F.zone.split("|");
-  h += `<div class="act" style="margin:0 0 12px">${F.view ? "" : `<button class="wa big" data-chat="${esc(F.zone + "|" + F.sub)}">💬 הכנסת משימות${F.sub ? " · " + esc(subLabel(zz, F.sub)) : ""}</button><button class="big" data-lozp="1">📅 לו"ז</button><button class="or big" data-add="${esc(F.zone)}">＋ משימה חדשה ב${esc(F.sub ? subLabel(zz, F.sub) : zz || "")}</button>`}${XPB}</div>` + zoneBody(L, F.zone);
+  h += `<div class="act" style="margin:0 0 12px">${F.view && ME.role !== "mgr" ? "" : `<button class="wa big" data-chat="${esc(F.zone + "|" + F.sub)}">💬 הכנסת משימות${F.sub ? " · " + esc(subLabel(zz, F.sub)) : ""}</button><button class="big" data-lozp="1">📅 לו"ז</button><button class="or big" data-add="${esc(F.zone)}">＋ משימה חדשה ב${esc(F.sub ? subLabel(zz, F.sub) : zz || "")}</button>`}${XPB}</div>` + zoneBody(L, F.zone);
   $("#main").innerHTML = h;
 }
 function vList(title, L, emptyMsg) { $("#main").innerHTML = `<h1>${title}</h1><div class="act" style="margin:4px 0 14px"><button data-panelclose>חזרה</button>${XPB}</div>` + (L.sort((a, b) => rank(a) - rank(b)).map(card).join("") || `<div class="empty">${emptyMsg}</div>`); }
+// "נוספה 11.12 · 21:05 · ע״י רועי" – תאריך הוספה ומי הוסיף (במשימות ישנות בלי createdBy – רק התאריך)
+const realAt = t => typeof t.at === "number" && t.at > 1e12 ? t.at : 0;
+const addedTxt = t => { const d = t.created || (realAt(t) ? isoD(new Date(t.at)) : ""); if (!d) return ""; const y = d.slice(0, 4) !== today().slice(0, 4) ? "." + d.slice(2, 4) : "";
+  return `נוספה ${dmy(d)}${y}${realAt(t) ? " · " + hhmm(t.at) : ""}${t.createdBy ? " · ע״י " + nameOf(t.createdBy) : ""}`; };
+const addedLine = t => { const x = addedTxt(t); return x ? `<div class="meta added">➕ ${esc(x)}</div>` : ""; };
 function card(t) {
   const si = ST.indexOf(t.status), ed = canEdit(t), mgr = isMgr(); const late = t.due && isOpen(t) && t.due < today();
-  return `<div class="task ${t.status === "חסם" ? "blk" : ""} ${t.status === "הושלם" ? "done" : ""}"><div class="head"><div><div class="t">${t.focus ? '<span class="star">📌 </span>' : ""}${esc(t.title)}</div>
-  <div class="meta">בצלאל ${esc(t.bld)} · ${esc(t.zone)}${t.sub ? " · <b>" + esc(subLabel(t.zone, t.sub)) + "</b>" : ""}${t.trade ? ` · <span class="trd">${esc(t.trade)}</span>` : ""} · ${esc(nameOf(t.owner))} · עדיפות ${esc(t.priority)}${t.due ? ` · <span style="${late ? "color:var(--red);font-weight:800" : ""}">יעד ${dmy(t.due)}</span>` : ""}${t.status === "חסם" && t.blockedAt ? ` · חסם מ-${dmy(t.blockedAt)}` : ""}</div>${t.notes ? `<div class="meta">${esc(t.notes)}</div>` : ""}</div><span class="st s${si}">${esc(t.status)}</span></div><div class="badges">${t.photos && t.photos.length ? `<button class="phb" data-cphoto="${esc(t.photos[0])}">📷 ${t.photos.length}</button>` : ""}${planBadge(t)}</div>
+  return `<div class="task ${t.status === "חסם" ? "blk" : ""} ${t.status === "הושלם" ? "done" : ""}"><div class="head" data-open="${t.id}"><div><div class="t">${t.focus ? '<span class="star">📌 </span>' : ""}${esc(t.title)}</div>
+  <div class="meta">בצלאל ${esc(t.bld)} · ${esc(t.zone)}${t.sub ? " · <b>" + esc(subLabel(t.zone, t.sub)) + "</b>" : ""}${t.trade ? ` · <span class="trd">${esc(t.trade)}</span>` : ""} · ${esc(nameOf(t.owner))} · עדיפות ${esc(t.priority)}${t.due ? ` · <span style="${late ? "color:var(--red);font-weight:800" : ""}">יעד ${dmy(t.due)}</span>` : ""}${t.status === "חסם" && t.blockedAt ? ` · חסם מ-${dmy(t.blockedAt)}` : ""}</div>${t.notes ? `<div class="meta">${esc(t.notes)}</div>` : ""}${addedLine(t)}</div><span class="st s${si}">${esc(t.status)}</span></div><div class="badges">${t.photos && t.photos.length ? `<button class="phb" data-cphoto="${esc(t.photos[0])}">📷 ${t.photos.length}</button>` : ""}${planBadge(t)}</div>
   ${ed ? `<div class="acts">${t.status !== "בטיפול" && t.status !== "הושלם" ? `<button data-set="${t.id}|בטיפול">בטיפול</button>` : ""}${t.status !== "הושלם" ? `<button data-set="${t.id}|הושלם">✓ הושלם</button>` : `<button data-set="${t.id}|פתוח">פתח מחדש</button>`}${t.status !== "חסם" && t.status !== "הושלם" ? `<button data-block="${t.id}" style="color:var(--red)">⛔ חסם לאמיל</button>` : ""}${mgr ? `<button data-focus="${t.id}">${t.focus ? "הסר ממוקד" : "📌 למוקד"}</button>` : ""}<button data-edit="${t.id}">עריכה</button></div>` : ""}</div>`;
 }
 
@@ -625,7 +631,7 @@ function renderChat() {
     const d = t.created || ""; if (d !== lastDay) { h += `<div class="c-day"><span>${dayLbl(d)}</span></div>`; lastDay = d; }
     const mine = (t.createdBy || t.updatedBy || "").toLowerCase() === me, ed = canEdit(t), si = ST.indexOf(t.status);
     h += `<div class="c-msg ${mine ? "me" : ""}"><div class="c-bub ${t.photos && t.photos.length ? "has-img" : ""} ${t.status === "הושלם" ? "done" : ""}">${photoHtml(t)}
-      <div class="c-txt" data-edit="${t.id}">${t.focus ? "📌 " : ""}${esc(t.title)}</div>
+      <div class="c-txt" data-open="${t.id}">${t.focus ? "📌 " : ""}${esc(t.title)}</div>
       <div class="c-tags">${[c.z ? "" : `בצלאל ${esc(t.bld)} · ${esc(t.zone)}`, t.sub && !c.sub ? `<b>${esc(subLabel(t.zone, t.sub))}</b>` : "", t.trade ? `<span class="trd">${esc(t.trade)}</span>` : "", t.owner ? esc(nameOf(t.owner)) : "", t.due ? `יעד ${dmy(t.due)}` : ""].filter(Boolean).join(" · ")}</div>
       ${t.notes ? `<div class="c-note">${esc(t.notes)}</div>` : ""}${planOf(t, t.week) ? `<div>${planBadge(t)}</div>` : ""}
       <div class="c-meta"><span class="st s${si}">${esc(t.status)}</span>${t.priority === "גבוהה" ? '<span class="hi">דחוף</span>' : ""}<span class="c-tm">${hhmm(t.at)}</span></div>
@@ -857,13 +863,13 @@ async function writeCk(t, i, patch) {
 }
 function planTasks(b) { return tasks.filter(t => (isCtl() || canSee(t)) && planOf(t) && (!b || t.bld === b)); }
 function prepView() {
-  const open = tasks.filter(t => isOpen(t) && t.bld === PL.b && !F.view && canEdit(t) && !planOf(t));
+  const open = tasks.filter(t => isOpen(t) && t.bld === PL.b && canEdit(t) && !planOf(t));
   const inWeek = planTasks(PL.b);
   let h = `<p class="sub">משימות פתוחות בבצלאל ${PL.b} שעוד לא שובצו לשבוע ${dmy(PL.ws)}. לחיצה על יום משבצת את המשימה לשבוע הזה (${inWeek.length} כבר בלו"ז).</p>`;
   const groups = {}; for (const t of open) (groups[t.zone] = groups[t.zone] || []).push(t);
   if (!open.length) return h + '<div class="empty">כל המשימות הפתוחות כבר משובצות, או שאין משימות פתוחות.</div>';
   return h + `<div class="mx"><table class="lzt"><thead><tr><th>משימה</th>${DS6.map((d, i) => `<th>${d}<small>${dmy(addD(PL.ws, i))}</small></th>`).join("")}</tr></thead><tbody>` +
-    Object.entries(groups).map(([z, ts]) => `<tr class="fl"><td colspan="7">${esc(z)} (${ts.length})</td></tr>` + ts.map(t => `<tr><td class="lzx">${t.sub ? `<b>${esc(subLabel(t.zone, t.sub))}</b> · ` : ""}${esc(t.title)}${t.trade ? ` <span class="trd">${esc(t.trade)}</span>` : ""}${t.week && t.week !== PL.ws ? ` <small class="sub">(שבוע ${dmy(t.week)})</small>` : ""}</td>${DS6.map((_, i) => `<td class="edc" data-pc="${t.id}|${i}"></td>`).join("")}</tr>`).join("")).join("") + `</tbody></table></div>`;
+    Object.entries(groups).map(([z, ts]) => `<tr class="fl"><td colspan="7">${esc(z)} (${ts.length})</td></tr>` + ts.map(t => `<tr><td class="lzx">${t.sub ? `<b>${esc(subLabel(t.zone, t.sub))}</b> · ` : ""}<span class="opn" data-open="${t.id}">${esc(t.title)}</span>${t.trade ? ` <span class="trd">${esc(t.trade)}</span>` : ""}${t.week && t.week !== PL.ws ? ` <small class="sub">(שבוע ${dmy(t.week)})</small>` : ""}</td>${DS6.map((_, i) => `<td class="edc" data-pc="${t.id}|${i}"></td>`).join("")}</tr>`).join("")).join("") + `</tbody></table></div>`;
 }
 function togglePlanDay(t, i) {
   let days = t.week === PL.ws && Array.isArray(t.days) ? [...t.days] : [false, false, false, false, false, false];
@@ -908,21 +914,21 @@ function vPlan() {
   let h = `<h1>📅 לו"ז שבועי</h1><div class="act" style="margin:4px 0 10px"><button data-panelclose>חזרה</button>${bs.length > 1 ? bs.map(x => `<button class="${x === PL.b ? "pri" : ""}" data-plb="${x}">בצלאל ${x}</button>`).join("") : ""}<button id="bellBtn">🔔 התראת בוקר</button>${XPB}</div>
   <div class="act" style="margin:0 0 10px;align-items:center"><button data-plw="-7">◀</button><b>שבוע ${dmy(PL.ws)}–${dmy(addD(PL.ws, 5))}</b><button data-plw="7">▶</button>${PL.ws !== weekOfD(new Date()) ? '<button data-plw="0">השבוע</button>' : ""}</div>
   <div class="tabs mode"><button class="${PL.view === "today" ? "on" : ""}" data-plv="today">📋 דיווח יומי</button><button class="${PL.view === "week" ? "on" : ""}" data-plv="week">🗓️ טבלה שבועית</button><button class="${PL.view === "prep" ? "on" : ""}" data-plv="prep">🧩 הכנת לו"ז</button></div>`;
-  const canPlan = !F.view && (ME.role === "mgr" || (ME.keys || []).some(k => k.startsWith(PL.b + "|")));
+  const canPlan = ME.role === "mgr" || (!F.view && (ME.keys || []).some(k => k.startsWith(PL.b + "|")));
   if (canPlan) h += `<div class="act" style="margin:0 0 10px"><button class="or" data-pladd="1">＋ משימה ללו"ז</button><button class="wa" data-plai="1">✨ הכנה מטקסט</button><button data-plcarry="1">↪ העבר "לא בוצע" משבוע קודם</button><button data-plshare="1">📤 וואטסאפ</button></div>`;
   const L = planTasks(PL.b);
   if (PL.view === "week") {
     const groups = {}; for (const t of L) (groups[t.trade || "ללא מקצוע"] = groups[t.trade || "ללא מקצוע"] || []).push(t);
     h += `<div class="mx"><table class="lzt"><thead><tr><th>משימה</th>${DS6.map((d, i) => `<th class="${i === ti ? "td" : ""}">${d}<small>${dmy(addD(PL.ws, i))}</small></th>`).join("")}</tr></thead><tbody>` +
-      (Object.entries(groups).map(([g, ts]) => `<tr class="fl"><td colspan="7">${esc(g)}</td></tr>` + ts.map(t => `<tr><td class="lzx"><button class="alink" data-gotot="${t.id}">${esc(t.zone)}${t.sub ? " · " + esc(subLabel(t.zone, t.sub)) : ""}</button> ${esc(t.title)}</td>${DS6.map((_, i) => { const ed = !F.view && canEdit(t) ? ` data-pc="${t.id}|${i}" class="edc` : ' class="'; if (!t.days[i]) return `<td${ed}"></td>`; const k = ckOf(t, i); return `<td${ed} on ${k.s === "done" ? "ok" : k.s === "not" ? "no" : k.s ? "pt" : ""}">${k.s ? RS[k.s][0] : "X"}${k.v ? `<small>${RV[k.v][0]}</small>` : ""}</td>`; }).join("")}</tr>`).join("")).join("") || `<tr><td colspan="7" class="sub">אין משימות משובצות לשבוע הזה. משבצים מכפתור 📅 שעל כל משימה.</td></tr>`) +
+      (Object.entries(groups).map(([g, ts]) => `<tr class="fl"><td colspan="7">${esc(g)}</td></tr>` + ts.map(t => `<tr><td class="lzx"><button class="alink" data-gotot="${t.id}">${esc(t.zone)}${t.sub ? " · " + esc(subLabel(t.zone, t.sub)) : ""}</button> <span class="opn" data-open="${t.id}">${esc(t.title)}</span></td>${DS6.map((_, i) => { const ed = canEdit(t) ? ` data-pc="${t.id}|${i}" class="edc` : ' class="'; if (!t.days[i]) return `<td${ed}"></td>`; const k = ckOf(t, i); return `<td${ed} on ${k.s === "done" ? "ok" : k.s === "not" ? "no" : k.s ? "pt" : ""}">${k.s ? RS[k.s][0] : "X"}${k.v ? `<small>${RV[k.v][0]}</small>` : ""}</td>`; }).join("")}</tr>`).join("")).join("") || `<tr><td colspan="7" class="sub">אין משימות משובצות לשבוע הזה. משבצים מכפתור 📅 שעל כל משימה.</td></tr>`) +
       `</tbody></table></div><p class="sub">X מתוכנן · ✓ בוצע · ½ חלקי · ✕ לא בוצע · 👍/👎 אימות הבקר. לחיצה על משבצת מוסיפה/מורידה יום · לחיצה על הגזרה פותחת את המשימה.</p>`;
   } else if (PL.view === "prep") {
     h += prepView();
   } else {
     h += `<div class="tabs subs">${DS6.map((d, i) => `<button class="${PL.day === i ? "on" : ""}" data-pld2="${i}">${d} ${dmy(addD(PL.ws, i))}${i === ti ? " · היום" : ""} <b class="cnt">${L.filter(t => t.days[i]).length}</b></button>`).join("")}</div>`;
     const D = L.filter(t => t.days[PL.day]);
-    h += D.map(t => { const k = ckOf(t, PL.day), rep = !F.view && canEdit(t), ver = isCtl();
-      return `<div class="task ${k.s === "done" ? "done" : ""}"><div class="head"><div><div class="t">${esc(t.title)}</div><div class="meta">בצלאל ${esc(t.bld)} · ${esc(t.zone)}${t.sub ? " · <b>" + esc(subLabel(t.zone, t.sub)) + "</b>" : ""}${t.trade ? ` · <span class="trd">${esc(t.trade)}</span>` : ""} · ${esc(nameOf(t.owner))}</div></div>${k.s ? `<span class="st ${k.s === "done" ? "s3" : k.s === "not" ? "s2" : "s1"}">${RS[k.s][1]}</span>` : '<span class="st s0">טרם דווח</span>'}</div>
+    h += D.map(t => { const k = ckOf(t, PL.day), rep = canEdit(t), ver = isCtl();
+      return `<div class="task ${k.s === "done" ? "done" : ""}"><div class="head" data-open="${t.id}"><div><div class="t">${esc(t.title)}</div><div class="meta">בצלאל ${esc(t.bld)} · ${esc(t.zone)}${t.sub ? " · <b>" + esc(subLabel(t.zone, t.sub)) + "</b>" : ""}${t.trade ? ` · <span class="trd">${esc(t.trade)}</span>` : ""} · ${esc(nameOf(t.owner))}</div></div>${k.s ? `<span class="st ${k.s === "done" ? "s3" : k.s === "not" ? "s2" : "s1"}">${RS[k.s][1]}</span>` : '<span class="st s0">טרם דווח</span>'}</div>
       ${k.note ? `<div class="meta">📝 ${esc(k.note)} <small>(${esc(nameOf(k.by))})</small></div>` : ""}${k.v ? `<div class="meta">${RV[k.v][0]} אימות: ${RV[k.v][1]}${k.vnote ? " – " + esc(k.vnote) : ""} <small>(${esc(nameOf(k.vby))})</small></div>` : ""}
       <div class="acts">${rep ? Object.entries(RS).map(([s, [g, l]]) => `<button class="${k.s === s ? "pri" : ""}" data-rep="${t.id}|${s}">${g} ${l}</button>`).join("") + `<button data-repn="${t.id}">📝 הערה</button>` : ""}
       ${ver ? `<span class="sub" style="align-self:center">אימות:</span>` + Object.entries(RV).map(([v, [g, l]]) => `<button class="${k.v === v ? "pri" : ""}" data-ver="${t.id}|${v}">${g} ${l}</button>`).join("") : ""}</div></div>`; }).join("") || `<div class="empty">אין משימות משובצות ליום ${DN6[PL.day]}.</div>`;
@@ -949,13 +955,13 @@ async function enableBell() {
 const fdate = s => s ? s.slice(8, 10) + "." + s.slice(5, 7) + "." + s.slice(0, 4) : "";
 const nowTxt = () => { const d = new Date(); return fdate(isoD(d)) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const ST_FILL = { "בטיפול": "wip", "חסם": "bad", "הושלם": "ok" };
-const TASK_HEAD = ["בניין", "גזרה", "דירה / תת-גזרה", "משימה", "מקצוע", "אחראי", "סטטוס", "עדיפות", "יעד", "מוקד", "נוצרה", "עודכנה", "חסם מ-", "הושלמה", 'לו"ז', "הערות", "תמונות"];
+const TASK_HEAD = ["בניין", "גזרה", "דירה / תת-גזרה", "משימה", "מקצוע", "אחראי", "סטטוס", "עדיפות", "יעד", "מוקד", "נוספה", "נוספה ע״י", "עודכנה", "חסם מ-", "הושלמה", 'לו"ז', "הערות", "תמונות"];
 const planTxt = t => { const d = Array.isArray(t.days) ? t.days.map((v, i) => v ? DS6[i] : "").filter(Boolean) : []; return t.week && d.length ? `שבוע ${dmy(t.week)}: ${d.join(" ")}` : ""; };
 const byPlace = (a, b) => String(a.bld).localeCompare(String(b.bld)) || String(a.zone).localeCompare(String(b.zone), "he") || String(a.sub || "").localeCompare(String(b.sub || ""), "he", { numeric: true }) || rank(a) - rank(b);
 function taskSheet(name, title, L, sub = "") {
   L = L.slice().sort(byPlace);
-  return { name, title, sub: sub || `${L.length} משימות`, head: TASK_HEAD, printCols: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15], wide: 3, widths: [9, 14, 12, 46, 14, 14, 10, 9, 11, 6, 11, 11, 11, 11, 18, 40, 7],
-    rows: L.map(t => ["בצלאל " + t.bld, t.zone, subLabel(t.zone, t.sub), t.title, t.trade || "", nameOf(t.owner), t.status, t.priority || "", fdate(t.due), t.focus ? "📌" : "", fdate(t.created), fdate(t.updated), t.status === "חסם" ? fdate(t.blockedAt) : "", t.status === "הושלם" ? fdate(t.closedAt) : "", planTxt(t), t.notes || "", (t.photos || []).length || ""]),
+  return { name, title, sub: sub || `${L.length} משימות`, head: TASK_HEAD, printCols: [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 13, 16], wide: 3, widths: [9, 14, 12, 46, 14, 14, 10, 9, 11, 6, 15, 14, 11, 11, 11, 18, 40, 7],
+    rows: L.map(t => ["בצלאל " + t.bld, t.zone, subLabel(t.zone, t.sub), t.title, t.trade || "", nameOf(t.owner), t.status, t.priority || "", fdate(t.due), t.focus ? "📌" : "", fdate(t.created) + (realAt(t) ? " " + hhmm(t.at) : ""), t.createdBy ? nameOf(t.createdBy) : "", fdate(t.updated), t.status === "חסם" ? fdate(t.blockedAt) : "", t.status === "הושלם" ? fdate(t.closedAt) : "", planTxt(t), t.notes || "", (t.photos || []).length || ""]),
     fills: L.map(t => { const f = Array(TASK_HEAD.length).fill(null); f[6] = ST_FILL[t.status] || null; if (t.due && isOpen(t) && t.due < today()) f[8] = "bad"; return f; }) };
 }
 function zoneSummarySheet(keys) {
@@ -1076,13 +1082,23 @@ function xpDlg() {
 }
 const XPB = `<button data-xp="1">🖨️ הדפסה / ייצוא</button>`;
 
+/* פתיחת משימה מכל מקום: מי שמורשה – טופס עריכה; אחרים – כרטיס פרטים לקריאה */
+function openTask(id) {
+  const t = tasks.find(x => x.id === id); if (!t) return toast("המשימה לא נמצאה (אולי נמחקה)");
+  if (canEdit(t)) return editDlg(t);
+  const row = (k, v) => v ? `<div class="kv"><span>${k}</span><b>${v}</b></div>` : "";
+  openDlg(`<h2>${t.focus ? "📌 " : ""}${esc(t.title)}</h2><p class="sub">${esc(addedTxt(t))}</p>${photoHtml(t)}
+    <div class="kvs">${row("מיקום", `בצלאל ${esc(t.bld)} · ${esc(t.zone)}${t.sub ? " · " + esc(subLabel(t.zone, t.sub)) : ""}`)}${row("סטטוס", `<span class="st s${ST.indexOf(t.status)}">${esc(t.status)}</span>`)}${row("מקצוע", esc(t.trade))}${row("אחראי", esc(nameOf(t.owner)) || "—")}${row("עדיפות", esc(t.priority))}${row("יעד", t.due ? fdate(t.due) : "")}${row("חסם מ-", t.status === "חסם" ? fdate(t.blockedAt) : "")}${row("הושלמה", t.status === "הושלם" ? fdate(t.closedAt) : "")}${row('לו"ז', esc(planTxt(t)))}${row("עודכנה", t.updated ? `${fdate(t.updated)}${t.updatedBy ? " ע״י " + esc(nameOf(String(t.updatedBy).toLowerCase())) : ""}` : "")}</div>
+    ${t.notes ? `<div class="note" style="white-space:pre-wrap">${esc(t.notes)}</div>` : ""}<p class="sub">צפייה בלבד – המשימה לא בגזרות שלך.</p><div class="act"><button id="tvX">סגירה</button></div>`);
+  $("#tvX").onclick = () => $("#dlg").close();
+}
 function openDlg(h) { $("#dlgb").innerHTML = h; $("#dlg").showModal(); }
 function editDlg(t, preset, fresh, onDone, planInit, onSubmit) {
   const isNew = !t || !!fresh; const myKeys = ME.role === "mgr" ? allKeys() : ME.keys;
   const [pb, pz] = (preset || myKeys[0]).split("|");
   t = t || { id: uid(), title: "", bld: pb, zone: pz, sub: F.sub && preset === F.zone ? F.sub : "", trade: F.tr && preset === F.zone ? F.tr : "", owner: ME.role === "mgr" ? "" : USER.email.toLowerCase(), priority: "רגילה", status: "פתוח", notes: "", due: "", focus: false, created: today(), closedAt: "", blockedAt: "" };
   const blds = [...new Set(myKeys.map(k => k.split("|")[0]))];
-  openDlg(`<h2>${isNew ? "משימה חדשה" : "עריכת משימה"}</h2>
+  openDlg(`<h2>${isNew ? "משימה חדשה" : "עריכת משימה"}</h2>${!isNew && addedTxt(t) ? `<p class="sub" style="margin-top:-6px">➕ ${esc(addedTxt(t))}${t.updatedBy && t.updated ? ` · עודכנה ${dmy(t.updated)} ע״י ${esc(nameOf(String(t.updatedBy).toLowerCase()))}` : ""}</p>` : ""}
   <div class="fld"><label>כותרת</label><input id="fT" value="${esc(t.title)}" placeholder="מה צריך לעשות"></div>
   <div class="row2"><div class="fld"><label>בניין</label><select id="fB" ${blds.length < 2 ? "disabled" : ""}>${blds.map(b => `<option value="${b}" ${t.bld === b ? "selected" : ""}>בצלאל ${b}</option>`).join("")}</select></div><div class="fld"><label>אזור</label><select id="fZ"></select></div></div>
   <div class="row2"><div class="fld" id="fSubW"><label>תת-גזרה</label><select id="fSub"></select></div><div class="fld"><label>מקצוע *</label><select id="fTr" required><option value="">— בחרו מקצוע —</option>${[...new Set([...tradesList(), ...(t.trade ? [t.trade] : [])])].map(x => `<option ${t.trade === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></div></div>
@@ -1162,7 +1178,7 @@ async function seed() {
 }
 /* ---------- אירועים ---------- */
 document.addEventListener("click", e => {
-  const T = e.target.closest("button,[data-zone],[data-status],[data-cphoto],[data-pc]"); if (!T) return; const d = T.dataset;
+  const T = e.target.closest("button,[data-zone],[data-status],[data-cphoto],[data-pc],[data-open]"); if (!T) return; const d = T.dataset;
   if (T.id === "logout") return signOut(auth);
   if (d.xp) return xpDlg();
   if (T.id === "admin") { F.panel = "admin"; MYPROJ = null; return render(); }
@@ -1205,7 +1221,8 @@ document.addEventListener("click", e => {
   if (d.cundo) return undoPlaced(d.cundo.split(","));
   if (d.cphoto) return showPhoto(d.cphoto);
   if (d.add) return editDlg(null, d.add);
-  if (d.edit) return editDlg(tasks.find(t => t.id === d.edit));
+  if (d.open) return openTask(d.open);
+  if (d.edit) return openTask(d.edit);
   if (d.set) { const [id, s] = d.set.split("|"), b = tasks.find(x => x.id === id); const t = { ...b, status: s }; t.closedAt = s === "הושלם" ? today() : ""; return put(t, b); }
   if (d.block) { const b = tasks.find(x => x.id === d.block); put({ ...b, status: "חסם", blockedAt: today() }, b); return toast("⛔ עלה לאמיל"); }
   if (d.focus) { const t = tasks.find(x => x.id === d.focus); return put({ ...t, focus: !t.focus }, t); }
