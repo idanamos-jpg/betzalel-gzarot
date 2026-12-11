@@ -2,7 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/12.6.0/firebas
 import { getAuth, onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, getDoc, onSnapshot, setDoc, updateDoc, arrayUnion, arrayRemove, deleteDoc, getDocs, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
-import { BLDS, ZONES, ST, PRI, K, ALLKEYS, DEFZ, DEFT, TKW, PROFILES, SUPER } from "./shared.js?v=15";
+import { BLDS, ZONES, ST, PRI, K, ALLKEYS, DEFZ, DEFT, TKW, PROFILES, SUPER, cleanTitle, isJunkLine, headerCtx, sameTitle, encodePhoto } from "./shared.js?v=16";
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -48,17 +48,41 @@ const nameOf = em => (ROSTER.find(r => r.id === em) || {}).name || em || "";
 const toast = m => { const d = document.createElement("div"); d.textContent = m; d.style.cssText = "position:fixed;bottom:84px;inset-inline:16px;margin:auto;max-width:420px;background:#0F172A;color:#fff;padding:10px 14px;border-radius:10px;z-index:20;text-align:center"; document.body.appendChild(d); setTimeout(() => d.remove(), 2400); };
 
 /* ---------- כתיבה ---------- */
-async function put(t) {
-  t.updated = today(); t.key = K(t.bld, t.zone); t.updatedBy = USER.email;
-  try { await setDoc(doc(db, "gz_tasks", t.id), t); } catch (e) { toast("אין הרשאה או אין חיבור – " + (e.code || "")); }
+/* משימה חדשה – setDoc. משימה קיימת – updateDoc רק לשדות שהשתנו מול העותק שממנו התחילה העריכה (base),
+   כדי ששני משתמשים שמשנים שדות שונים באותה משימה לא ידרסו זה את זה. */
+const sameVal = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+function taskDiff(t, base) {
+  const up = {};
+  for (const [k, v] of Object.entries(t)) if (k !== "id" && !k.startsWith("_") && v !== undefined && !sameVal(v, base[k])) up[k] = v;
+  return up;
 }
-async function del(id) { try { await deleteDoc(doc(db, "gz_tasks", id)); } catch (e) { toast("אין הרשאה למחיקה"); } }
+async function put(t, base = tasks.find(x => x.id === t.id)) {
+  t.key = K(t.bld, t.zone);
+  try {
+    if (!base) { t.updated = today(); t.updatedBy = USER.email; await setDoc(doc(db, "gz_tasks", t.id), t); return; }
+    const up = taskDiff(t, base); if (!Object.keys(up).length) return;
+    up.updated = today(); up.updatedBy = USER.email;
+    await updateDoc(doc(db, "gz_tasks", t.id), up);
+  } catch (e) { toast((e.code === "not-found" ? "המשימה נמחקה בינתיים" : "אין הרשאה או אין חיבור") + " – " + (e.code || "")); }
+}
+async function del(id) {
+  const t = tasks.find(x => x.id === id) || { id, photos: [] };
+  try { await deleteDoc(doc(db, "gz_tasks", id)); } catch (e) { return toast("אין הרשאה למחיקה"); }
+  await delPhotos(t);
+}
+// מחיקת התמונות של משימה שנמחקה: מה שרשום ב-photos וגם כל מסמך ב-gz_photos שמצביע עליה (task)
+async function delPhotos(t) {
+  const ids = new Set(t.photos || []);
+  try { const q = ME.role === "mgr" ? query(collection(db, "gz_photos"), where("task", "==", t.id)) : query(collection(db, "gz_photos"), where("task", "==", t.id), where("key", "==", t.key));
+    (await getDocs(q)).docs.forEach(d => ids.add(d.id)); } catch (e) { console.warn("photos", e); }
+  for (const p of ids) { await deleteDoc(doc(db, "gz_photos", p)).catch(e => console.warn("photo", p, e)); delete PHOTOS[p]; delete THUMB[p]; }
+}
 
 /* ---------- מינויים לנתונים ---------- */
 function subscribe() {
   unsub.forEach(u => u()); unsub = [];
-  unsub.push(onSnapshot(collection(db, "gz_roster"), s => { ROSTER = s.docs.map(d => ({ id: d.id, ...d.data() })); ME = ROSTER.find(r => r.id === USER.email.toLowerCase()) || ME; subTasks(); render(); }, e => console.warn(e)));
-  unsub.push(onSnapshot(doc(db, "gz_meta", "main"), s => { const md = s.exists() ? s.data() : {}; LINKS = md.links || {}; STRUCT = md.zones || {}; TRADES = md.trades || null; subApts(); render(); }, e => console.warn(e)));
+  unsub.push(onSnapshot(collection(db, "gz_roster"), s => { ROSTER = s.docs.map(d => ({ id: d.id, ...d.data() })); ME = ROSTER.find(r => r.id === USER.email.toLowerCase()) || ME; subTasks(); liveRender(); }, e => console.warn(e)));
+  unsub.push(onSnapshot(doc(db, "gz_meta", "main"), s => { const md = s.exists() ? s.data() : {}; LINKS = md.links || {}; STRUCT = md.zones || {}; TRADES = md.trades || null; subApts(); liveRender(); }, e => console.warn(e)));
   subTasks(); subPlan();
 }
 let taskUnsub = null, taskSig = "", migrated = false;
@@ -76,7 +100,7 @@ function subTasks() {
   const keys = ME.role === "mgr" || ME.ctl ? null : (ME.keys || []).slice(0, 30); const sig = keys ? keys.join(",") : "*";
   if (sig === taskSig && taskUnsub) return; if (taskUnsub) taskUnsub(); taskSig = sig;
   if (keys && !keys.length) { tasks = []; taskUnsub = () => {}; return; }
-  const onErr = e => toast("שגיאת הרשאות: " + e.code), redraw = () => { if (!$("#dlg").open) render(); };
+  const onErr = e => toast("שגיאת הרשאות: " + e.code), redraw = liveRender;
   if (!keys) { taskUnsub = onSnapshot(collection(db, "gz_tasks"), s => { tasks = s.docs.map(d => ({ ...d.data(), id: d.id })); migrateSubs(); redraw(); }, onErr); return; }
   const parts = {}; // מאזין נפרד לכל גזרה – תואם לכללי האבטחה
   const us = keys.map(k => onSnapshot(query(collection(db, "gz_tasks"), where("key", "==", k)), s => { parts[k] = s.docs.map(d => ({ ...d.data(), id: d.id })); tasks = Object.values(parts).flat(); redraw(); }, onErr));
@@ -97,7 +121,45 @@ function topbar() {
   h += `<a href="../photo-notes/" target="_blank" rel="noopener" class="nlink" title="פתקי שטח עם תמונות – משם מעבירים הכול לגזרות בלחיצה">📝 Notesapp</a><button id="logout" style="min-height:38px">יציאה</button>`;
   $("#me").innerHTML = h;
 }
+/* ---------- רינדור יציב: גלילה, הקלדה ועדכונים של אחרים ---------- */
+let lastSig = null, jumpZone = false, forceY = null, zoneBackY = null, pendingLive = false;
+const SCROLLY = {}; // מקום הגלילה של כל מסך – "חזרה" חוזרת אליו
+const screenSig = () => F.panel + "§" + F.view;
+// שדה בפוקוס או עם טקסט שלא נשמר בתוך #main – לא בונים את המסך מחדש מתחתיו
+function busyInput() {
+  const m = $("#main"), a = document.activeElement;
+  if (a && m.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+  return [...m.querySelectorAll("input,textarea")].some(el => el.type === "checkbox" || el.type === "radio" ? el.checked !== el.defaultChecked : el.value !== el.defaultValue);
+}
+function updBadge(on) {
+  let b = document.getElementById("upd");
+  if (!on) { if (b) b.hidden = true; return; }
+  if (!b) { b = document.createElement("button"); b.id = "upd"; b.type = "button"; b.textContent = "🔄 יש עדכונים – לחיצה לרענון";
+    b.style.cssText = "position:fixed;bottom:calc(env(safe-area-inset-bottom) + 140px);inset-inline:0;margin:0 auto;width:max-content;max-width:90vw;z-index:7;background:var(--tl);color:#fff;border-color:var(--tl);border-radius:999px;box-shadow:0 2px 10px rgba(0,0,0,.2)";
+    b.onclick = e => { e.stopPropagation(); render(); }; document.body.appendChild(b); }
+  b.hidden = false;
+}
+// רינדור שמגיע מעדכון במסד (snapshot): נדחה כשדיאלוג פתוח או כשמקלידים, ושומר את מקום הגלילה
+function liveRender() {
+  if ($("#dlg").open || busyInput()) { pendingLive = true; updBadge(true); return; }
+  render();
+}
+const flushLive = () => setTimeout(() => { if (pendingLive) liveRender(); }, 0);
+$("#dlg").addEventListener("close", flushLive);
+$("#main").addEventListener("focusout", flushLive);
+const markSaved = el => { if (el) { el.defaultValue = el.value; } flushLive(); };
 function render() {
+  const sig = screenSig(), y = window.scrollY;
+  if (lastSig !== null && sig !== lastSig) SCROLLY[lastSig] = y;
+  const target = forceY !== null ? forceY : sig === lastSig ? y : (SCROLLY[sig] || 0);
+  forceY = null; lastSig = sig; pendingLive = false; updBadge(false);
+  renderView();
+  if (F.panel === "chat") return;
+  if (Math.abs(window.scrollY - target) > 1) window.scrollTo(0, target);
+  if (jumpZone) { jumpZone = false; const el = document.getElementById("zl"); // גלילה לגזרה רק כשהמשתמש עצמו פתח אותה
+    if (el) window.scrollTo(0, Math.max(0, el.getBoundingClientRect().top + window.scrollY - ($(".top") ? $(".top").offsetHeight : 0) - 8)); }
+}
+function renderView() {
   topbar(); $("#bar").hidden = !ME;
   if (!configured) return vSetup();
   if (!USER) return vLogin();
@@ -145,7 +207,7 @@ function vMgr() {
     return `<div class="zone ${x ? "x" : ""}" data-zone="${esc(K(b, z))}"><div><b>${esc(z)}</b><div class="who">${esc(ownerFor(b, z))}${zonePct(L, K(b, z)) !== null ? ` · <span class="pct">${zonePct(L, K(b, z))}% הושלם</span>` : ""}</div></div><div class="n">${o}</div><div class="b">${k ? k + " חסמים" : ""}</div><button class="addz" data-add="${esc(K(b, z))}" aria-label="משימה חדשה ב${esc(z)}">＋</button></div>`; }).join("")}</div>`).join("") + `</div>`;
   h += teamBox();
   if (F.zone) { const [b, z] = F.zone.split("|"); h += `<h2 id="zl">בצלאל ${b} · ${esc(z)}${F.sub ? " · " + esc(subLabel(z, F.sub)) : ""}</h2><div class="act" style="margin:0 0 10px"><button class="wa" data-chat="${esc(F.zone + "|" + F.sub)}">💬 הכנסת משימות</button><button class="or" data-add="${esc(F.zone)}">＋ טופס</button><button data-closezone>סגור</button></div>` + zoneBody(L, F.zone); }
-  $("#main").innerHTML = h; if (F.zone) document.getElementById("zl")?.scrollIntoView({ behavior: "smooth" });
+  $("#main").innerHTML = h;
 }
 function vZone(L) {
   const v = viewer(); const ks = v.keys || []; if (!ks.includes(F.zone)) { F.zone = ks[0] || ""; F.sub = ""; }
@@ -234,8 +296,8 @@ function vZones() {
   $("#main").innerHTML = h;
 }
 async function zAct(d, T) {
-  if (d.znew) { const b = d.znew, n = $("#nz" + b).value.trim(); if (!n || n.includes("|")) return toast("שם לא תקין"); const L = zlist(b); if (L.some(z => z.n === n)) return toast("כבר קיימת"); L.push({ n, subs: [] }); await setZones(b, L); return toast("נוספה גזרה"); }
-  if (d.zsave) { const [b, n] = d.zsave.split("|"); const v = document.querySelector(`[data-zsubs="${CSS.escape(d.zsave)}"]`).value; const L = zlist(b); const z = L.find(x => x.n === n); z.subs = [...new Set(v.split(/[,،\n]/).map(x => x.trim()).filter(Boolean))]; await setZones(b, L); return toast("נשמר"); }
+  if (d.znew) { const b = d.znew, n = $("#nz" + b).value.trim(); if (!n || n.includes("|")) return toast("שם לא תקין"); const L = zlist(b); if (L.some(z => z.n === n)) return toast("כבר קיימת"); L.push({ n, subs: [] }); await setZones(b, L); const inp = $("#nz" + b); if (inp) { inp.value = ""; markSaved(inp); } return toast("נוספה גזרה"); }
+  if (d.zsave) { const [b, n] = d.zsave.split("|"); const v = document.querySelector(`[data-zsubs="${CSS.escape(d.zsave)}"]`).value; const L = zlist(b); const z = L.find(x => x.n === n); z.subs = [...new Set(v.split(/[,،\n]/).map(x => x.trim()).filter(Boolean))]; await setZones(b, L); markSaved(document.querySelector(`[data-zsubs="${CSS.escape(d.zsave)}"]`)); return toast("נשמר"); }
   if (d.zdel) { if (!T.dataset.sure) { T.dataset.sure = 1; T.textContent = "לחצו שוב למחיקה"; return; } const [b, n] = d.zdel.split("|"); await setZones(b, zlist(b).filter(z => z.n !== n)); for (const r of ROSTER.filter(r => (r.keys || []).includes(d.zdel))) await updateDoc(doc(db, "gz_roster", r.id), { keys: arrayRemove(d.zdel) }).catch(() => {}); return toast("נמחקה"); }
   if (d.zrm) { const [em, key] = d.zrm.split("§"); try { for (const r of samePerson(em)) await updateDoc(doc(db, "gz_roster", r.id), { keys: arrayRemove(key) }); toast("הוסר"); } catch (e) { toast("אין הרשאה"); } return; }
 }
@@ -312,8 +374,8 @@ function subApts() {
   aptUnsub.forEach(u => u()); aptUnsub = [];
   for (const [b, pid] of Object.entries(LINKS)) {
     if (!pid) continue;
-    aptUnsub.push(onSnapshot(doc(db, "projects", pid), s => { PROJ[pid] = s.exists() ? { id: pid, ...s.data() } : null; delete PERR[pid]; migrateSubs(); render(); }, e => { PERR[pid] = e.code || "error"; render(); }));
-    aptUnsub.push(onSnapshot(collection(db, "projects", pid, "cells"), s => { const n = {}; for (const d of s.docs) { const x = d.data(); if (x && x.pid != null) n[cid(x.pid, x.tid, x.apt)] = x; } CELLS[pid] = n; render(); }, e => { PERR[pid] = e.code || "error"; render(); }));
+    aptUnsub.push(onSnapshot(doc(db, "projects", pid), s => { PROJ[pid] = s.exists() ? { id: pid, ...s.data() } : null; delete PERR[pid]; migrateSubs(); liveRender(); }, e => { PERR[pid] = e.code || "error"; liveRender(); }));
+    aptUnsub.push(onSnapshot(collection(db, "projects", pid, "cells"), s => { const n = {}; for (const d of s.docs) { const x = d.data(); if (x && x.pid != null) n[cid(x.pid, x.tid, x.apt)] = x; } CELLS[pid] = n; liveRender(); }, e => { PERR[pid] = e.code || "error"; liveRender(); }));
   }
 }
 const aptsOf = p => (p.floors || []).flatMap(f => f.apts.map(a => a.n));
@@ -350,7 +412,7 @@ async function setApt(b, a) {
 }
 async function loadMyProjects() {
   try { const s = await getDocs(query(collection(db, "projects"), where("memberEmails", "array-contains", USER.email.toLowerCase()))); MYPROJ = s.docs.map(d => ({ id: d.id, name: d.data().name || d.id })); } catch (e) { MYPROJ = []; toast("לא נטענו פרויקטים: " + (e.code || "")); }
-  if (F.panel === "admin") render();
+  if (F.panel === "admin") liveRender();
 }
 async function syncRoles(quiet) {
   let n = 0;
@@ -414,20 +476,28 @@ function aiPrompt(text, note = "") {
 - status: "חסם" אם המשימה תקועה וממתינה להחלטה/גורם אחר, או נאמר "חסם"/"להעלות לאמיל"; "בטיפול" אם נאמר שכבר מטפלים; אחרת "פתוח".
 - due: רק אם נאמר מועד מפורש (מחר, יום ראשון, 10.12). חשב תאריך מדויק לפי היום. אם אין מועד או שהוא לא חד-משמעי – השאר ריק. אל תמציא תאריכים.
 - focus: true רק אם נאמר "מוקד"/"לפוקוס".
-- notes: פרטים נוספים שנאמרו ולא נכנסו לכותרת. אל תמציא פרטים.${note}
+- notes: פרטים נוספים שנאמרו ולא נכנסו לכותרת. אל תמציא פרטים.
+- התעלם מכותרות, קווי הפרדה, תאריך הישיבה, נוכחים והערות 'לאימות'. משימה היא פעולה שמישהו צריך לבצע. אם שורה היא כותרת של יום או בניין, השתמש בה רק כהקשר (בניין ותאריך) למשימות שמתחתיה.
+- title בלי כוכביות, # או סימני עיצוב אחרים.${note}
 הטקסט:
 """${text}"""`;
 }
 function localParse(text) {
-  const parts = text.split(/\n|[.;!?](?:\s|$)|(?:^|\s)\d+[)]\s|,?\s(?:ובנוסף|וגם|בנוסף)\s/).map(s => s.trim()).filter(s => s.length > 3);
-  const ks = myKeys();
-  return parts.map(s => {
-    const b = /(?:בצלאל|בניין)\s*5/.test(s) && ks.some(k => k.startsWith("5|")) ? "5" : ks.some(k => k.startsWith("3|")) ? "3" : "5";
-    const z = /טופס 4|מכון התקנים|כיבוי|מעלית|יועץ/.test(s) ? "טופס 4" : /ספק|אספק|הזמנ|מדיד/.test(s) ? 'ספקים ולו"ז' : /לובי/.test(s) ? "לובי ראשי" : /מינוס 2|-2/.test(s) ? "מרתף -2" : /מרתף|חניון/.test(s) ? "מרתף -1" : /פיתוח|גינון|חצר|גדר/.test(s) ? "פיתוח" : "דירות";
-    const ow = Object.entries(PROFILES).find(([k, p]) => p.role !== "mgr" && s.includes(p.name));
-    const am = s.match(/דירה\s*(\d+)/);
-    return { owner: ow ? ow[0] : "", sub: am ? am[1] : "", title: s, bld: b, zone: z, priority: /דחוף|היום|קריטי/.test(s) ? "גבוהה" : "רגילה", status: /חסם|תקוע|מחכ/.test(s) ? "חסם" : "פתוח", due: "", notes: "" };
-  });
+  const lines = String(text).split(/\n/), multi = lines.filter(l => l.trim()).length >= 3, ks = myKeys(), out = [];
+  let ctx = { bld: "" }; // כותרת יום/בניין משמשת רק כהקשר למשימות שמתחתיה
+  for (const line of lines) {
+    if (isJunkLine(line, { long: multi })) { const h = headerCtx(line); if (h && h.bld) ctx = { bld: h.bld }; continue; }
+    const parts = line.split(/[.;!?](?:\s|$)|(?:^|\s)\d+[)]\s|,?\s(?:ובנוסף|וגם|בנוסף)\s/).map(s => s.trim()).filter(s => s.length > 3 && !isJunkLine(s, { long: false }));
+    for (const s of parts) {
+      const eb = (s.match(/(?:בצלאל|בניין)\s*(\d+)/) || [])[1] || ctx.bld;
+      const b = eb && ks.some(k => k.startsWith(eb + "|")) ? eb : ks.some(k => k.startsWith("3|")) ? "3" : "5";
+      const z = /טופס 4|מכון התקנים|כיבוי|מעלית|יועץ/.test(s) ? "טופס 4" : /ספק|אספק|הזמנ|מדיד/.test(s) ? 'ספקים ולו"ז' : /לובי/.test(s) ? "לובי ראשי" : /מינוס 2|-2/.test(s) ? "מרתף -2" : /מרתף|חניון/.test(s) ? "מרתף -1" : /פיתוח|גינון|חצר|גדר/.test(s) ? "פיתוח" : "דירות";
+      const ow = Object.entries(PROFILES).find(([k, p]) => p.role !== "mgr" && s.includes(p.name));
+      const am = s.match(/דירה\s*(\d+)/);
+      out.push({ owner: ow ? ow[0] : "", sub: am ? am[1] : "", title: s, bld: b, zone: z, priority: /דחוף|היום|קריטי/.test(s) ? "גבוהה" : "רגילה", status: /חסם|תקוע|מחכ/.test(s) ? "חסם" : "פתוח", due: "", notes: "" });
+    }
+  }
+  return out;
 }
 async function aiTasks(text, note = "") {
   for (const m of (aiModel ? [aiModel] : AI_MODELS)) {
@@ -445,11 +515,22 @@ function normTask(x) {
   const due = /^\d{4}-\d{2}-\d{2}$/.test(x.due || "") ? x.due : "";
   const subs = subsOf(b, z); const sx = String(x.sub || "").replace(/^דירה\s*/, "").trim(); const sub = subs.includes(sx) ? sx : "";
   const trade = tradesList().includes(x.trade) ? x.trade : classify((x.title || "") + " " + (x.notes || ""));
-  return { id: uid(), title: String(x.title || "").trim(), bld: b, zone: z, sub, trade, owner: (byProf || zoneOwner || {}).id || (ME.role === "mgr" ? "" : USER.email.toLowerCase()),
+  return { id: uid(), title: cleanTitle(x.title), bld: b, zone: z, sub, trade, owner: (byProf || zoneOwner || {}).id || (ME.role === "mgr" ? "" : USER.email.toLowerCase()),
     priority: PRI.includes(x.priority) ? x.priority : "רגילה", status: ["פתוח", "בטיפול", "חסם"].includes(x.status) ? x.status : "פתוח",
-    notes: String(x.notes || "").trim(), due, focus: ME.role === "mgr" && !!x.focus, created: today(), closedAt: "", blockedAt: x.status === "חסם" ? today() : "", _moved: moved };
+    notes: String(x.notes || "").replace(/\*+/g, "").trim(), due, focus: ME.role === "mgr" && !!x.focus, created: today(), closedAt: "", blockedAt: x.status === "חסם" ? today() : "", _moved: moved };
 }
-let AIP = [];
+/* סינון אחרי normTask: כותרות, קווים, "לאימות" וכו' לא נשמרים כמשימות */
+const prepTasks = list => (list || []).filter(x => !isJunkLine(x.title)).map(normTask).filter(t => t.title && !isJunkLine(t.title));
+/* כפילות: כותרת דומה (sameTitle – מילים דומות ואותם מספרים) באותו בניין, גם אם שובצה לגזרה אחרת –
+   מול כל המשימות הפתוחות ומול משימות קודמות באותו ייבוא */
+function dupOf(t, earlier) {
+  const same = o => o.bld === t.bld && (!t.sub || !o.sub || t.sub === o.sub || o.zone !== t.zone) && sameTitle(o.title, t.title);
+  const ex = tasks.find(o => isOpen(o) && same(o)), pr = (earlier || []).find(o => !o._skip && same(o));
+  const _dup = ex ? "קיימת כבר: " + ex.title : pr ? "מופיעה פעמיים בטקסט" : ""; return { _dup, _skip: !!_dup };
+}
+const markDups = L => { L.forEach((t, i) => Object.assign(t, dupOf(t, L.slice(0, i)))); return L; };
+const stripTmp = t => Object.fromEntries(Object.entries(t).filter(([k]) => !k.startsWith("_")));
+let AIP = [], AIS = { ai: true, save: null, cancel: null }; // save: שמירה מותאמת (צ'אט); ברירת מחדל – put לכל משימה
 function aiDlg() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   openDlg(`<h2>✨ משימה מהירה</h2><p class="sub">כתבו או אמרו מה צריך לעשות – אפשר כמה משימות ברצף. הבינה המלאכותית תשבץ כל משימה בבניין, בגזרה ובאחראי, ואתם מאשרים.</p>
@@ -468,25 +549,33 @@ function aiDlg() {
     const text = $("#aiT").value.trim(); if (!text) return $("#aiT").focus();
     e.target.disabled = true; e.target.textContent = "משבץ…"; $("#aiR").innerHTML = "";
     const r = await aiTasks(text); e.target.disabled = false; e.target.textContent = "✨ שבץ שוב";
-    AIP = r.list.map(normTask).filter(t => t.title);
+    AIP = markDups(prepTasks(r.list)); AIS = { ai: r.ai, save: null, cancel: null };
     if (!AIP.length) { $("#aiR").innerHTML = '<div class="note">לא זוהתה משימה. נסו לנסח שוב.</div>'; return; }
     aiList(r.ai);
   };
 }
-function aiList(ai) {
+function aiList(ai = AIS.ai) {
+  AIS.ai = ai;
+  const keep = AIP.filter(t => !t._skip), noOwn = keep.filter(t => !t.owner).length, noTr = keep.filter(t => !t.trade).length, dups = AIP.filter(t => t._dup).length;
+  const miss = v => `<span style="color:var(--red);font-weight:700">⚠️ ${v}</span>`;
   $("#aiR").innerHTML = `${ai ? "" : `<div class="note">הבינה המלאכותית לא זמינה כרגע – שובץ לפי מילות מפתח. בדקו לפני שמירה.<br><span dir="ltr" style="font-size:12px;color:var(--mut)">${esc(aiErr)}</span></div>`}<h2 style="margin-top:14px">${AIP.length} משימות לאישור</h2>` +
-    AIP.map((t, i) => `<div class="task"><div class="head"><div><div class="t">${esc(t.title)}</div><div class="meta">בצלאל ${esc(t.bld)} · <b>${esc(t.zone)}</b>${t.sub ? " · " + esc(subLabel(t.zone, t.sub)) : ""}${t.trade ? " · " + esc(t.trade) : ""} · ${esc(nameOf(t.owner) || "ללא אחראי")} · עדיפות ${esc(t.priority)}${t.due ? " · יעד " + dmy(t.due) : ""}${t.focus ? " · 📌 מוקד" : ""}</div>${t.notes ? `<div class="meta">${esc(t.notes)}</div>` : ""}${t._moved ? '<div class="meta" style="color:var(--red)">הגזרה הוחלפה לגזרה שמותרת לך</div>' : ""}</div><span class="st s${ST.indexOf(t.status)}">${esc(t.status)}</span></div>
-    <div class="acts"><button data-aied="${i}">עריכה</button><button data-aidel="${i}" style="color:var(--red)">הסר</button></div></div>`).join("") +
-    `<div class="act"><button class="or big" id="aiSave">✓ הוסף ${AIP.length > 1 ? "את כל ה-" + AIP.length : "משימה"}</button></div>`;
-  $("#aiSave").onclick = async () => { const L = AIP.map(({ _moved, ...t }) => t); $("#dlg").close(); for (const t of L) await put(t); toast(`נוספו ${L.length} משימות`); };
-  $("#aiR").querySelectorAll("[data-aidel]").forEach(b => b.onclick = () => { AIP.splice(+b.dataset.aidel, 1); AIP.length ? aiList(ai) : ($("#aiR").innerHTML = ""); });
-  $("#aiR").querySelectorAll("[data-aied]").forEach(b => b.onclick = () => { const { _moved, ...t } = AIP[+b.dataset.aied]; AIP.splice(+b.dataset.aied, 1); $("#dlg").close(); editDlg(t, null, true, () => aiReopen(ai)); });
+    (noOwn || noTr || dups ? `<div class="note" id="aiCnt">${[noOwn ? `<b style="color:var(--red)">${noOwn} בלי אחראי</b>` : "", noTr ? `<b style="color:var(--red)">${noTr} בלי מקצוע</b>` : "", dups ? `${dups} כפולות? (לא יישמרו אלא אם תבחרו)` : ""].filter(Boolean).join(", ")}</div>` : "") +
+    AIP.map((t, i) => `<div class="task" style="${t._skip ? "opacity:.55;" : ""}${!t._skip && (!t.owner || !t.trade) ? "border-color:#FCA5A5;" : ""}"><div class="head"><div><div class="t">${t._dup ? '<span class="st s2" style="margin-inline-end:6px">כפולה?</span>' : ""}${esc(t.title)}</div><div class="meta">בצלאל ${esc(t.bld)} · <b>${esc(t.zone)}</b>${t.sub ? " · " + esc(subLabel(t.zone, t.sub)) : ""} · ${t.trade ? esc(t.trade) : miss("ללא מקצוע")} · ${t.owner ? esc(nameOf(t.owner)) : miss("ללא אחראי")} · עדיפות ${esc(t.priority)}${t.due ? " · יעד " + dmy(t.due) : ""}${t.focus ? " · 📌 מוקד" : ""}</div>${t.notes ? `<div class="meta">${esc(t.notes)}</div>` : ""}${t._dup ? `<div class="meta">${esc(t._dup)}</div>` : ""}${t._moved ? '<div class="meta" style="color:var(--red)">הגזרה הוחלפה לגזרה שמותרת לך</div>' : ""}</div><span class="st s${ST.indexOf(t.status)}">${esc(t.status)}</span></div>
+    <div class="acts">${t._dup ? `<button data-aiskip="${i}">${t._skip ? "שמור בכל זאת" : "אל תשמור"}</button>` : ""}<button data-aied="${i}">עריכה</button><button data-aidel="${i}" style="color:var(--red)">הסר</button></div></div>`).join("") +
+    `<div class="act"><button class="or big" id="aiSave" ${keep.length ? "" : "disabled"}>✓ הוסף ${keep.length > 1 ? "את כל ה-" + keep.length : keep.length ? "משימה" : "(אין משימות לשמירה)"}</button></div>`;
+  $("#aiSave").onclick = async () => { const L = AIP.filter(t => !t._skip).map(stripTmp), save = AIS.save; AIP = []; $("#dlg").close();
+    if (save) return save(L); for (const t of L) await put(t); toast(`נוספו ${L.length} משימות`); };
+  $("#aiR").querySelectorAll("[data-aiskip]").forEach(b => b.onclick = () => { const t = AIP[+b.dataset.aiskip]; t._skip = !t._skip; aiList(); });
+  $("#aiR").querySelectorAll("[data-aidel]").forEach(b => b.onclick = () => { AIP.splice(+b.dataset.aidel, 1); AIP.length ? aiList() : ($("#aiR").innerHTML = ""); });
+  $("#aiR").querySelectorAll("[data-aied]").forEach(b => b.onclick = () => { const i = +b.dataset.aied, t = stripTmp(AIP[i]); $("#dlg").close();
+    editDlg(t, null, true, () => aiReopen(), null, n => { AIP[i] = Object.assign(n, dupOf(n, AIP.slice(0, i))); }); });
 }
-function aiReopen(ai) { if (!AIP.length) return; openDlg(`<h2>✨ משימה מהירה</h2><div id="aiR"></div><div class="act"><button id="aiX">סגור</button></div>`); $("#aiX").onclick = () => $("#dlg").close(); aiList(ai); }
+$("#dlg").addEventListener("cancel", () => { if (AIP.length && AIS.cancel) { const c = AIS.cancel; AIS.cancel = null; AIP = []; c(); } });
+function aiReopen() { if (!AIP.length) return; openDlg(`<h2>✨ משימות לאישור</h2><div id="aiR"></div><div class="act"><button id="aiX">ביטול</button></div>`); $("#aiX").onclick = () => { $("#dlg").close(); if (AIS.cancel) AIS.cancel(); }; aiList(); }
 
 /* ================= צ'אט הכנסת משימות – בסגנון Notesapp ================= */
 const CH = { ctx: { b: "", z: "", sub: "" }, pending: [], sys: [], pv: { items: [], idx: 0 }, stick: true };
-const PHOTOS = {}; // pid -> dataURL
+const PHOTOS = {}, THUMB = {}; // pid -> dataURL (מלאה / מוקטנת)
 const ctxLabel = c => !c.b ? "כל הגזרות – הבינה המלאכותית תשבץ" : `בצלאל ${c.b}${c.z ? " · " + c.z : ""}${c.sub ? " · " + subLabel(c.z, c.sub) : ""}`;
 function openChat(ctx) {
   CH.ctx = ctx || { b: "", z: "", sub: "" }; CH.sys = []; CH.stick = true; F.panel = "chat";
@@ -504,12 +593,29 @@ const hhmm = ms => { if (!ms) return ""; const d = new Date(ms); return pad(d.ge
 const dayLbl = s => s === today() ? "היום" : dmy(s);
 function photoHtml(t) {
   const ps = t.photos || []; if (!ps.length) return "";
-  ps.forEach(loadPhoto);
-  return `<div class="c-ph ${ps.length > 1 ? "multi" : ""}">${ps.slice(0, 4).map((p, i) => `<img data-cphoto="${esc(p)}" ${PHOTOS[p] ? `src="${PHOTOS[p]}"` : ""} alt="">${i === 3 && ps.length > 4 ? `<b>+${ps.length - 4}</b>` : ""}`).join("")}</div>`;
+  ps.slice(0, 4).forEach(loadThumb); // ברשימה ובצ'אט – רק התמונה המוקטנת; המלאה נטענת בלחיצה
+  return `<div class="c-ph ${ps.length > 1 ? "multi" : ""}">${ps.slice(0, 4).map((p, i) => { const src = THUMB[p] || PHOTOS[p]; return `<img data-cphoto="${esc(p)}" ${src ? `src="${src}"` : ""} alt="" loading="lazy">${i === 3 && ps.length > 4 ? `<b>+${ps.length - 4}</b>` : ""}`; }).join("")}</div>`;
 }
-async function loadPhoto(pid) {
-  if (PHOTOS[pid] !== undefined) return; PHOTOS[pid] = "";
-  try { const s = await getDoc(doc(db, "gz_photos", pid)); if (s.exists()) { PHOTOS[pid] = s.data().data; document.querySelectorAll(`img[data-cphoto="${CSS.escape(pid)}"]`).forEach(i => i.src = PHOTOS[pid]); } } catch (e) { console.warn(e); }
+const setImgs = (pid, src) => document.querySelectorAll(`img[data-cphoto="${CSS.escape(pid)}"]`).forEach(i => { if (!i.getAttribute("src")) i.src = src; });
+// thumb בלבד: קריאת REST עם mask על השדה thumb (ה-SDK תמיד מוריד את כל המסמך). תמונה ישנה בלי thumb, או כשה-REST לא זמין – נטענת המלאה כמו קודם.
+async function loadThumb(pid) {
+  if (THUMB[pid] !== undefined || PHOTOS[pid]) return; THUMB[pid] = "";
+  let v = "";
+  try {
+    const tok = await auth.currentUser.getIdToken();
+    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default)/documents/gz_photos/${encodeURIComponent(pid)}?mask.fieldPaths=thumb`, { headers: { Authorization: "Bearer " + tok } });
+    if (r.ok) { const j = await r.json(); v = (((j.fields || {}).thumb) || {}).stringValue || ""; }
+  } catch (e) { console.warn("thumb", e); }
+  if (!v) { await loadPhoto(pid); v = PHOTOS[pid] || ""; }
+  THUMB[pid] = v; if (v) setImgs(pid, v);
+}
+const PLOAD = {}; // טעינות מלאות שבדרך – לא טוענים פעמיים
+function loadPhoto(pid) {
+  if (PHOTOS[pid]) return Promise.resolve(PHOTOS[pid]);
+  return PLOAD[pid] || (PLOAD[pid] = (async () => {
+    try { const s = await getDoc(doc(db, "gz_photos", pid)); if (s.exists()) { const x = s.data(); PHOTOS[pid] = x.data; if (x.thumb && !THUMB[pid]) THUMB[pid] = x.thumb; setImgs(pid, x.thumb || x.data); } } catch (e) { console.warn(e); }
+    delete PLOAD[pid]; return PHOTOS[pid] || "";
+  })());
 }
 function renderChat() {
   const c = CH.ctx; $("#cSub").textContent = ctxLabel(c);
@@ -550,12 +656,12 @@ function applyCtx(t) {
 async function placeTasks(text, imgsByTask) {
   // imgsByTask: [{ text, imgs:[{data,w,h}], trade }]  – כל פריט עם תמונות הוא משימה אחת
   const c = CH.ctx, ctxNote = c.b ? `\nההקשר הנוכחי של המשתמש: בניין ${c.b}${c.z ? `, גזרה "${c.z}"` : ""}${c.sub ? `, ${isApt(c.z) ? "דירה" : "תת-גזרה"} ${c.sub}` : ""}. שבץ לשם כל משימה שבה לא נאמר במפורש בניין/גזרה/דירה אחרים.` : "";
-  const out = [];
+  const out = []; let usedAi = true;
   const one = async (txt, forceSingle) => {
     if (!txt.trim()) return [];
-    const r = await aiTasks(txt, ctxNote); let L = r.list.map(normTask).filter(t => t.title);
+    const r = await aiTasks(txt, ctxNote); usedAi = usedAi && r.ai; let L = prepTasks(r.list);
     if (!r.ai && c.z) L = L.map(t => { if (myKeys().includes(K(c.b, c.z))) { t.bld = c.b; t.zone = c.z; } return t; });
-    if (forceSingle && L.length > 1) { const a = L[0]; a.title = txt.trim().slice(0, 120); L = [a]; }
+    if (forceSingle && L.length > 1) { const a = L[0]; a.title = cleanTitle(txt).slice(0, 120); L = [a]; }
     return L.map(t => { applyCtx(t); if (c.z && t.bld === c.b && t.zone === c.z && !t.sub && c.sub) t.sub = c.sub; if (!t.trade) t.trade = classify(t.title); return t; });
   };
   if (text) out.push(...(await one(text, false)));
@@ -566,11 +672,24 @@ async function placeTasks(text, imgsByTask) {
     if (it.trade) t.trade = it.trade;
     t._imgs = it.imgs; out.push(t);
   }
+  // טקסט שמייצר יותר מ-3 משימות, או שיש בו כפילות – רשימת אישור לפני שמירה (כמו במשימה מהירה)
+  if (text && !(imgsByTask || []).length) {
+    if (!out.length) { CH.sys = ["לא זוהתה משימה בטקסט (כותרות, קווים ושורות ישיבה מסוננים)."]; return []; }
+    markDups(out);
+    if (out.length > 3 || out.some(t => t._dup)) return new Promise(res => {
+      AIP = out; AIS = { ai: usedAi, save: async L => { res(await saveChatTasks(L)); renderChat(); }, cancel: () => { if (!$("#cIn").value.trim()) { $("#cIn").value = text; growC(); } res([]); } };
+      openDlg(`<h2>✨ ${out.length} משימות מהטקסט</h2><p class="sub">בדקו, ערכו או הסירו לפני השמירה. כפולות מסומנות ולא נשמרות אלא אם תבחרו.</p><div id="aiR"></div><div class="act"><button id="aiX">ביטול</button></div>`);
+      $("#aiX").onclick = () => { $("#dlg").close(); AIS.cancel(); }; aiList(usedAi);
+    });
+  }
+  return saveChatTasks(out);
+}
+async function saveChatTasks(out) {
   const me = USER.email.toLowerCase(), saved = [];
   for (const t0 of out) {
-    const { _moved, _imgs, ...t } = t0; t.createdBy = me; t.at = Date.now(); t.photos = [];
+    const { _imgs, ...rest } = t0, t = stripTmp(rest); t.createdBy = me; t.at = Date.now(); t.photos = [];
     t.key = K(t.bld, t.zone);
-    for (const im of _imgs || []) { const pid = "p" + uid().slice(1); try { await setDoc(doc(db, "gz_photos", pid), { task: t.id, key: t.key, data: im.data, w: im.w, h: im.h, at: Date.now(), by: me }); PHOTOS[pid] = im.data; t.photos.push(pid); } catch (e) { toast("התמונה לא נשמרה – " + (e.code || "")); } }
+    for (const im of _imgs || []) { const pid = "p" + uid().slice(1); try { await setDoc(doc(db, "gz_photos", pid), { task: t.id, key: t.key, data: im.data, thumb: im.thumb, w: im.w, h: im.h, at: Date.now(), by: me }); PHOTOS[pid] = im.data; THUMB[pid] = im.thumb; t.photos.push(pid); } catch (e) { toast("התמונה לא נשמרה – " + (e.code || "")); } }
     await put(t); saved.push(t);
   }
   if (saved.length) CH.sys = [`✨ שובצו ${saved.length} משימות: ${saved.map(t => `<b>${esc(t.title)}</b> → בצלאל ${esc(t.bld)} · ${esc(t.zone)}${t.sub ? " · " + esc(subLabel(t.zone, t.sub)) : ""}${t.trade ? " · " + esc(t.trade) : ""}`).join(" | ")} <button data-cundo="${saved.map(t => t.id).join(",")}">↩️ בטל</button>`];
@@ -586,13 +705,8 @@ async function chatSend() {
 const growC = () => { const t = $("#cIn"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 140) + "px"; $("#cSend").disabled = !t.value.trim(); };
 /* ---- תמונות: דחיסה, תצוגה מקדימה, סימון ---- */
 const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
-async function shrink(src, max = 1280) {
-  const img = await loadImg(src); let w = img.naturalWidth, h = img.naturalHeight; const s = Math.min(1, max / Math.max(w, h)); w = Math.round(w * s); h = Math.round(h * s);
-  const cv = document.createElement("canvas"); cv.width = w; cv.height = h; const x = cv.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, w, h); x.drawImage(img, 0, 0, w, h);
-  let q = 0.72, d = cv.toDataURL("image/jpeg", q); while (d.length > 700000 && q > 0.35) { q -= 0.12; d = cv.toDataURL("image/jpeg", q); }
-  if (d.length > 700000) return shrink(d, Math.round(max * 0.7));
-  return { data: d, w, h };
-}
+// גרסה מלאה (1280, עד ~250KB) + thumb (320, עד ~25KB) – נשמרים באותו מסמך ב-gz_photos
+async function shrink(src) { return encodePhoto(await loadImg(src)); }
 function addFiles(files) {
   files = [...files].filter(f => f.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)); if (!files.length) return;
   const open = !$("#cPv").hidden; if (!open) CH.pv = { items: [], idx: 0 };
@@ -678,10 +792,20 @@ function bindChat() {
   $("#cLb").onclick = () => { $("#cLb").hidden = true; };
 }
 async function undoPlaced(ids) {
-  for (const id of ids) { const t = tasks.find(x => x.id === id); for (const p of (t && t.photos) || []) await deleteDoc(doc(db, "gz_photos", p)).catch(() => {}); await del(id); }
+  for (const id of ids) await del(id); // del מוחק גם את התמונות
   CH.sys = ["↩️ המשימות בוטלו."]; renderChat();
 }
-function showPhoto(pid) { if (!PHOTOS[pid]) return; $("#cLbImg").src = PHOTOS[pid]; $("#cLb").hidden = false; }
+// פתיחת תמונה: מציגים מיד את המוקטנת (אם יש), טוענים את המלאה ומחליפים כשהיא מוכנה (onload) – בלי המתנה קבועה
+let lbPid = "";
+async function showPhoto(pid) {
+  const lb = $("#cLb"), im = $("#cLbImg"); lbPid = pid;
+  if (THUMB[pid] || PHOTOS[pid]) im.src = THUMB[pid] || PHOTOS[pid]; else im.removeAttribute("src");
+  lb.hidden = false; lb.classList.add("loading");
+  const full = await loadPhoto(pid);
+  if (lbPid !== pid || lb.hidden) return;
+  if (!full) { lb.classList.remove("loading"); if (!im.getAttribute("src")) { lb.hidden = true; toast("התמונה לא נטענה"); } return; }
+  const pre = new Image(); pre.onload = pre.onerror = () => { if (lbPid === pid && !lb.hidden) { im.src = full; lb.classList.remove("loading"); } }; pre.src = full;
+}
 
 
 /* ================= לו"ז שבועי ודיווח יומי – מובנה באפליקציית הגזרות (נפרד מאפליקציית הלו"ז) ================= */
@@ -698,8 +822,8 @@ const ckKey = (ws, tid, i) => ws + "_" + tid + "_" + i;
 const planOf = (t, ws = PL.ws) => t.week === ws && Array.isArray(t.days) && t.days.some(Boolean) ? t.days : null;
 function subPlan(ws) {
   PL.unsub.forEach(u => u()); PL.unsub = []; PL.ws = ws || PL.ws || weekOfD(new Date()); PL.checks = {};
-  const put1 = (part) => s => { s.docs.forEach(d => PL.checks[d.id] = d.data()); if (part) part.ids = s.docs.map(d => d.id); if (!$("#dlg").open) render(); };
-  if (ME.role === "mgr" || ME.ctl) PL.unsub.push(onSnapshot(query(collection(db, "gz_checks"), where("week", "==", PL.ws)), s => { const n = {}; s.docs.forEach(d => n[d.id] = d.data()); PL.checks = n; if (!$("#dlg").open) render(); }, e => console.warn(e)));
+  const put1 = (part) => s => { s.docs.forEach(d => PL.checks[d.id] = d.data()); if (part) part.ids = s.docs.map(d => d.id); liveRender(); };
+  if (ME.role === "mgr" || ME.ctl) PL.unsub.push(onSnapshot(query(collection(db, "gz_checks"), where("week", "==", PL.ws)), s => { const n = {}; s.docs.forEach(d => n[d.id] = d.data()); PL.checks = n; liveRender(); }, e => console.warn(e)));
   else for (const k of (ME.keys || []).slice(0, 30)) PL.unsub.push(onSnapshot(query(collection(db, "gz_checks"), where("week", "==", PL.ws), where("key", "==", k)), put1(), e => console.warn(e)));
 }
 function ckOf(t, i, ws = PL.ws) { return PL.checks[ckKey(ws, t.id, i)] || {}; }
@@ -718,8 +842,8 @@ function planDlg(t) {
   <div class="fld"><label>שבוע</label><select id="plW"></select></div><div class="fld"><label>ימי עבודה</label><div class="chips" id="plD"></div></div>
   <div class="act"><button class="pri" id="plS">שמור</button><button id="plC">ביטול</button>${t.week ? '<button id="plR" style="color:var(--red);margin-inline-start:auto">הסר מהלו"ז</button>' : ""}</div>`);
   draw(); $("#plW").onchange = e => { wk = e.target.value; draw(); }; $("#plC").onclick = () => $("#dlg").close();
-  $("#plS").onclick = () => { const days = DS6.map((_, i) => !!document.querySelector(`[data-pld="${i}"]`).checked); if (!days.some(Boolean)) return toast("סמנו לפחות יום אחד"); $("#dlg").close(); put({ ...t, week: wk, days }); toast('שובץ בלו"ז'); };
-  if ($("#plR")) $("#plR").onclick = () => { $("#dlg").close(); put({ ...t, week: "", days: [] }); toast('הוסר מהלו"ז'); };
+  $("#plS").onclick = () => { const days = DS6.map((_, i) => !!document.querySelector(`[data-pld="${i}"]`).checked); if (!days.some(Boolean)) return toast("סמנו לפחות יום אחד"); $("#dlg").close(); put({ ...t, week: wk, days }, t); toast('שובץ בלו"ז'); };
+  if ($("#plR")) $("#plR").onclick = () => { $("#dlg").close(); put({ ...t, week: "", days: [] }, t); toast('הוסר מהלו"ז'); };
 }
 async function writeCk(t, i, patch) {
   const id = ckKey(PL.ws, t.id, i), ex = PL.checks[id], me = USER.email.toLowerCase();
@@ -729,7 +853,7 @@ async function writeCk(t, i, patch) {
   try { await setDoc(doc(db, "gz_checks", id), ex ? patch : { week: PL.ws, tid: t.id, day: i, key: t.key, ...patch }, { merge: true }); }
   catch (e) { toast(e.code === "permission-denied" ? "אין לך הרשאה לדיווח הזה" : "השמירה נכשלה"); }
   // כשכל ימי המשימה דווחו "בוצע" – המשימה נסגרת
-  if (patch.s === "done" && canEdit(t) && isOpen(t)) { const d = planOf(t) || []; if (d.every((v, j) => !v || (j === i ? true : (PL.checks[ckKey(PL.ws, t.id, j)] || {}).s === "done"))) { put({ ...t, status: "הושלם", closedAt: today() }); toast("כל הימים בוצעו – המשימה נסגרה ✓"); } }
+  if (patch.s === "done" && canEdit(t) && isOpen(t)) { const d = planOf(t) || []; if (d.every((v, j) => !v || (j === i ? true : (PL.checks[ckKey(PL.ws, t.id, j)] || {}).s === "done"))) { put({ ...t, status: "הושלם", closedAt: today() }, t); toast("כל הימים בוצעו – המשימה נסגרה ✓"); } }
 }
 function planTasks(b) { return tasks.filter(t => (isCtl() || canSee(t)) && planOf(t) && (!b || t.bld === b)); }
 function prepView() {
@@ -744,7 +868,7 @@ function prepView() {
 function togglePlanDay(t, i) {
   let days = t.week === PL.ws && Array.isArray(t.days) ? [...t.days] : [false, false, false, false, false, false];
   while (days.length < 6) days.push(false); days[i] = !days[i];
-  const any = days.some(Boolean); put({ ...t, week: any ? PL.ws : "", days: any ? days : [] });
+  const any = days.some(Boolean); put({ ...t, week: any ? PL.ws : "", days: any ? days : [] }, t);
 }
 async function carryOver() {
   const prev = addD(PL.ws, -7), me = USER.email.toLowerCase();
@@ -753,7 +877,7 @@ async function carryOver() {
   const moves = L.map(t => ({ t, days: (t.days || []).map((v, i) => v && (ck[ckKey(prev, t.id, i)] || {}).s !== "done") })).filter(x => x.days.some(Boolean));
   if (!moves.length) return toast(`אין משבוע ${dmy(prev)} משימות פתוחות שלא בוצעו`);
   if (!confirm(`להעביר ${moves.length} משימות שלא בוצעו משבוע ${dmy(prev)} לשבוע ${dmy(PL.ws)}, באותם ימים?`)) return;
-  for (const x of moves) await put({ ...x.t, week: PL.ws, days: x.days, notes: (x.t.notes ? x.t.notes + " · " : "") + `הועבר משבוע ${dmy(prev)}` });
+  for (const x of moves) await put({ ...x.t, week: PL.ws, days: x.days, notes: (x.t.notes ? x.t.notes + " · " : "") + `הועבר משבוע ${dmy(prev)}` }, x.t);
   toast(`הועברו ${moves.length} משימות`);
 }
 function planAiDlg() {
@@ -766,9 +890,9 @@ function planAiDlg() {
     const lines = $("#paT").value.split(/\n+/).map(x => x.trim()).filter(x => x.length > 2); if (!lines.length) return;
     e.target.disabled = true;
     try {
-      const m = await import("./bridge.js?v=6");
+      const m = await import("./bridge.js?v=22");
       const res = await m.sendToZones({ title: `לו"ז שבועי בצלאל ${PL.b}`, week: PL.ws, items: lines.map(x => ({ text: x, trade: "", blob: null, done: false, hintBld: PL.b, extra: { source: "plan-text" } })), onProgress: s => { $("#paR").textContent = s; } });
-      $("#dlg").close(); toast(`נוספו ${res.length} משימות ללו"ז`); PL.view = "week"; render();
+      $("#dlg").close(); toast(`נוספו ${res.length} משימות ללו"ז${(res.skipped || []).length ? ` · ${res.skipped.length} שורות סוננו (כותרות/כפולות)` : ""}`); PL.view = "week"; render();
     } catch (x) { $("#paR").textContent = "נכשל: " + (x.message || x.code); e.target.disabled = false; }
   };
 }
@@ -822,7 +946,7 @@ async function enableBell() {
 }
 /* ---------- דיאלוגים ---------- */
 function openDlg(h) { $("#dlgb").innerHTML = h; $("#dlg").showModal(); }
-function editDlg(t, preset, fresh, onDone, planInit) {
+function editDlg(t, preset, fresh, onDone, planInit, onSubmit) {
   const isNew = !t || !!fresh; const myKeys = ME.role === "mgr" ? allKeys() : ME.keys;
   const [pb, pz] = (preset || myKeys[0]).split("|");
   t = t || { id: uid(), title: "", bld: pb, zone: pz, sub: F.sub && preset === F.zone ? F.sub : "", trade: F.tr && preset === F.zone ? F.tr : "", owner: ME.role === "mgr" ? "" : USER.email.toLowerCase(), priority: "רגילה", status: "פתוח", notes: "", due: "", focus: false, created: today(), closedAt: "", blockedAt: "" };
@@ -830,15 +954,18 @@ function editDlg(t, preset, fresh, onDone, planInit) {
   openDlg(`<h2>${isNew ? "משימה חדשה" : "עריכת משימה"}</h2>
   <div class="fld"><label>כותרת</label><input id="fT" value="${esc(t.title)}" placeholder="מה צריך לעשות"></div>
   <div class="row2"><div class="fld"><label>בניין</label><select id="fB" ${blds.length < 2 ? "disabled" : ""}>${blds.map(b => `<option value="${b}" ${t.bld === b ? "selected" : ""}>בצלאל ${b}</option>`).join("")}</select></div><div class="fld"><label>אזור</label><select id="fZ"></select></div></div>
-  <div class="row2"><div class="fld" id="fSubW"><label>תת-גזרה</label><select id="fSub"></select></div><div class="fld"><label>מקצוע</label><select id="fTr"><option value="">— ללא —</option>${[...new Set([...tradesList(), ...(t.trade ? [t.trade] : [])])].map(x => `<option ${t.trade === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></div></div>
-  <div class="row2"><div class="fld"><label>אחראי</label><select id="fO"></select></div><div class="fld"><label>עדיפות</label><select id="fP">${PRI.map(p => `<option ${t.priority === p ? "selected" : ""}>${p}</option>`).join("")}</select></div></div>
+  <div class="row2"><div class="fld" id="fSubW"><label>תת-גזרה</label><select id="fSub"></select></div><div class="fld"><label>מקצוע *</label><select id="fTr" required><option value="">— בחרו מקצוע —</option>${[...new Set([...tradesList(), ...(t.trade ? [t.trade] : [])])].map(x => `<option ${t.trade === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></div></div>
+  <div class="row2"><div class="fld"><label>אחראי *</label><select id="fO" required></select></div><div class="fld"><label>עדיפות</label><select id="fP">${PRI.map(p => `<option ${t.priority === p ? "selected" : ""}>${p}</option>`).join("")}</select></div></div>
   <div class="row2"><div class="fld"><label>סטטוס</label><select id="fS">${ST.map(s => `<option ${t.status === s ? "selected" : ""}>${s}</option>`).join("")}</select></div><div class="fld"><label>יעד</label><input type="date" id="fD" value="${esc(t.due)}"></div></div>
   <div class="fld"><label>הערות שטח</label><textarea id="fN">${esc(t.notes)}</textarea></div>
   <div class="fld"><label>📅 לו"ז שבועי</label><div class="row2"><select id="fW"></select><div class="chips" id="fDays"></div></div></div>
   <div class="act"><button class="pri" id="fSave">שמור</button><button id="fCancel">ביטול</button>${isNew ? "" : `<button id="fDel" style="color:var(--red);margin-inline-start:auto">מחק</button>`}</div>`);
   const fillZ = () => { const b = $("#fB").value; $("#fZ").innerHTML = myKeys.filter(k => k.startsWith(b + "|")).map(k => k.split("|")[1]).map(z => `<option ${t.zone === z ? "selected" : ""}>${esc(z)}</option>`).join(""); fillO(); fillS(); };
   const fillS = () => { const b = $("#fB").value, z = $("#fZ").value, L = subsOf(b, z); $("#fSubW").hidden = !L.length; $("#fSub").innerHTML = `<option value="">— כללי (כל ${esc(z)}) —</option>` + L.map(x => `<option value="${esc(x)}" ${t.sub === x ? "selected" : ""}>${esc(subLabel(z, x))}</option>`).join(""); };
-  const fillO = () => { const k = K($("#fB").value, $("#fZ").value); const c = ROSTER.filter(r => r.role === "mgr" || (r.keys || []).includes(k)); const def = c.some(r => r.id === t.owner) ? t.owner : (c.find(r => r.role !== "mgr") || c[0] || {}).id; $("#fO").innerHTML = c.map(r => `<option value="${esc(r.id)}" ${def === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join(""); };
+  const fillO = () => { const k = K($("#fB").value, $("#fZ").value); const c = ROSTER.filter(r => r.role === "mgr" || (r.keys || []).includes(k)); const mgr = ME.role === "mgr";
+    // אחראי חובה. "ללא אחראי" – בחירה מפורשת, רק למנהל. משימה קיימת בלי אחראי – לא מסמנים מראש, כדי שהמנהל יחליט.
+    const def = c.some(r => r.id === t.owner) ? t.owner : (!isNew && !t.owner) ? "" : (c.find(r => r.role !== "mgr") || c[0] || {}).id;
+    $("#fO").innerHTML = `<option value="">— בחרו אחראי —</option>${mgr ? `<option value="-">ללא אחראי (החלטת מנהל)</option>` : ""}` + c.map(r => `<option value="${esc(r.id)}" ${def === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join(""); };
   const ws0 = weekOfD(new Date()); let fw = (planInit && planInit.week) || t.week || "";
   const wopts = [...new Set([fw, ws0, addD(ws0, 7), addD(ws0, 14)].filter(Boolean))];
   let fdays = t.week === fw && Array.isArray(t.days) ? [...t.days] : [false, false, false, false, false, false];
@@ -848,11 +975,13 @@ function editDlg(t, preset, fresh, onDone, planInit) {
   fillZ(); $("#fB").onchange = fillZ; $("#fZ").onchange = () => { fillO(); fillS(); }; $("#fCancel").onclick = () => { $("#dlg").close(); if (onDone) onDone(); };
   if ($("#fDel")) $("#fDel").onclick = () => { if ($("#fDel").dataset.sure) { $("#dlg").close(); del(t.id); } else { $("#fDel").dataset.sure = 1; $("#fDel").textContent = "לחצו שוב למחיקה"; } };
   $("#fT").onblur = () => { if (!$("#fTr").value) { const c = classify($("#fT").value); if (c) $("#fTr").value = c; } };
-  $("#fSave").onclick = () => { const title = $("#fT").value.trim(); if (!title) return $("#fT").focus(); const s = $("#fS").value;
-    const n = { ...t, title, bld: $("#fB").value, zone: $("#fZ").value, sub: $("#fSubW").hidden ? "" : $("#fSub").value, trade: $("#fTr").value, owner: $("#fO").value || "", priority: $("#fP").value, status: s, due: $("#fD").value, notes: $("#fN").value.trim() };
+  $("#fSave").onclick = () => { const title = cleanTitle($("#fT").value); if (!title) return $("#fT").focus(); const s = $("#fS").value;
+    if (!$("#fTr").value) { toast("בחרו מקצוע"); return $("#fTr").focus(); }
+    if (!$("#fO").value) { toast(ME.role === "mgr" ? 'בחרו אחראי (או "ללא אחראי")' : "בחרו אחראי"); return $("#fO").focus(); }
+    const n = { ...t, title, bld: $("#fB").value, zone: $("#fZ").value, sub: $("#fSubW").hidden ? "" : $("#fSub").value, trade: $("#fTr").value, owner: $("#fO").value === "-" ? "" : $("#fO").value, priority: $("#fP").value, status: s, due: $("#fD").value, notes: $("#fN").value.trim() };
     if (s === "הושלם" && t.status !== "הושלם") n.closedAt = today(); if (s !== "הושלם") n.closedAt = ""; if (s === "חסם" && t.status !== "חסם") n.blockedAt = today();
     const dd = DS6.map((_, i) => !!(document.querySelector(`[data-fd="${i}"]`) || {}).checked); if (fw && dd.some(Boolean)) { n.week = fw; n.days = dd; } else { n.week = ""; n.days = []; }
-    $("#dlg").close(); put(n); toast("נשמר"); if (onDone) onDone(); };
+    $("#dlg").close(); if (onSubmit) onSubmit(n); else { put(n, isNew ? undefined : t); toast("נשמר"); } if (onDone) onDone(); };
 }
 function msgDlg(title, text) {
   openDlg(`<h2>${title}</h2><div class="msg">${esc(text)}</div><div class="act"><button class="or" id="mCopy">העתק הודעה</button><a href="https://wa.me/?text=${encodeURIComponent(text)}" target="_blank" rel="noopener"><button>וואטסאפ</button></a><button id="mClose">סגור</button></div>`);
@@ -911,9 +1040,9 @@ document.addEventListener("click", e => {
   if ("mode" in d) { F.mode = d.mode; return render(); }
   if ("tr" in d) { F.tr = d.tr; return render(); }
   if (d.zcell) { const [r, c] = d.zcell.split("§"); F.sub = r; F.tr = c; F.mode = ""; return render(); }
-  if (d.trsave) { const L = [...new Set($("#trL").value.split(/[,،\n]/).map(x => x.trim()).filter(Boolean))]; return setDoc(doc(db, "gz_meta", "main"), { trades: L }, { merge: true }).then(() => toast("נשמר")).catch(() => toast("אין הרשאה")); }
+  if (d.trsave) { const L = [...new Set($("#trL").value.split(/[,،\n]/).map(x => x.trim()).filter(Boolean))]; return setDoc(doc(db, "gz_meta", "main"), { trades: L }, { merge: true }).then(() => { markSaved($("#trL")); toast("נשמר"); }).catch(() => toast("אין הרשאה")); }
   if (d.aptc) { const [b, tid, a] = d.aptc.split("|"); return setAptCell(b, tid, a); }
-  if (d.gotoapt) { const [b, a] = d.gotoapt.split("|"); F.panel = ""; F.zone = K(b, "דירות"); F.sub = a; return render(); }
+  if (d.gotoapt) { const [b, a] = d.gotoapt.split("|"); F.panel = ""; F.zone = K(b, "דירות"); F.sub = a; jumpZone = true; return render(); }
   if (d.viewas) { F.view = d.viewas; F.zone = ""; F.sub = ""; F.panel = ""; return render(); }
   if (d.status) { F.panel = "apt" + d.status; F.trade = ""; return render(); }
   if ("trade" in d) { F.trade = d.trade; return render(); }
@@ -921,8 +1050,8 @@ document.addEventListener("click", e => {
   if (T.id === "seed") { T.disabled = true; return seed().catch(() => toast("אין הרשאה")); }
   if (d.act) { if (d.act === "morning") msgDlg("☀️ סטטוס בוקר", morning()); else if (d.act === "evening") msgDlg("🌙 סיכום ערב", evening()); else F.panel = F.panel === d.act ? "" : d.act; return render(); }
   if ("panelclose" in d) { F.panel = ""; return render(); }
-  if (d.zone) { F.zone = F.zone === d.zone ? "" : d.zone; F.sub = ""; F.tr = ""; F.mode = ""; return render(); }
-  if ("closezone" in d) { F.zone = ""; return render(); }
+  if (d.zone) { if (F.zone === d.zone) { F.zone = ""; forceY = zoneBackY; } else { if (!F.zone) zoneBackY = window.scrollY; F.zone = d.zone; jumpZone = true; } F.sub = ""; F.tr = ""; F.mode = ""; return render(); }
+  if ("closezone" in d) { F.zone = ""; forceY = zoneBackY; return render(); }
   if (d.tab) { F.zone = d.tab; F.sub = ""; F.tr = ""; F.mode = ""; return render(); }
   if (d.ai) return aiDlg();
   if (d.plan) return planDlg(tasks.find(t => t.id === d.plan));
@@ -939,20 +1068,21 @@ document.addEventListener("click", e => {
   if (d.rep) { const [id, st] = d.rep.split("|"); const t = tasks.find(x => x.id === id); const k = ckOf(t, PL.day); return writeCk(t, PL.day, { s: k.s === st ? "" : st }); }
   if (d.repn) { const t = tasks.find(x => x.id === d.repn); const k = ckOf(t, PL.day); const v = prompt("הערה לדיווח:", k.note || ""); if (v !== null) writeCk(t, PL.day, { note: v.trim() }); return; }
   if (d.ver) { const [id, v] = d.ver.split("|"); const t = tasks.find(x => x.id === id); const k = ckOf(t, PL.day); let vn = k.vnote || ""; if (v === "bad" && k.v !== "bad") { vn = prompt("מה לא תקין?", vn) || ""; } return writeCk(t, PL.day, { v: k.v === v ? "" : v, vnote: vn }); }
-  if (d.gotot) { const t = tasks.find(y => y.id === d.gotot); if (t) { F.panel = ""; F.zone = t.key; F.sub = t.sub || ""; F.mode = ""; F.tr = ""; } return render(); }
+  if (d.gotot) { const t = tasks.find(y => y.id === d.gotot); if (t) { F.panel = ""; F.zone = t.key; F.sub = t.sub || ""; F.mode = ""; F.tr = ""; jumpZone = true; } return render(); }
   if ("chat" in d) { const [b, z, sub] = (d.chat || "").split("|"); return openChat({ b: b || "", z: z || "", sub: sub || "" }); }
   if (d.cundo) return undoPlaced(d.cundo.split(","));
-  if (d.cphoto) { loadPhoto(d.cphoto); return setTimeout(() => showPhoto(d.cphoto), PHOTOS[d.cphoto] ? 0 : 900); }
+  if (d.cphoto) return showPhoto(d.cphoto);
   if (d.add) return editDlg(null, d.add);
   if (d.edit) return editDlg(tasks.find(t => t.id === d.edit));
-  if (d.set) { const [id, s] = d.set.split("|"); const t = { ...tasks.find(x => x.id === id), status: s }; t.closedAt = s === "הושלם" ? today() : ""; return put(t); }
-  if (d.block) { put({ ...tasks.find(x => x.id === d.block), status: "חסם", blockedAt: today() }); return toast("⛔ עלה לאמיל"); }
-  if (d.focus) { const t = tasks.find(x => x.id === d.focus); return put({ ...t, focus: !t.focus }); }
+  if (d.set) { const [id, s] = d.set.split("|"), b = tasks.find(x => x.id === id); const t = { ...b, status: s }; t.closedAt = s === "הושלם" ? today() : ""; return put(t, b); }
+  if (d.block) { const b = tasks.find(x => x.id === d.block); put({ ...b, status: "חסם", blockedAt: today() }, b); return toast("⛔ עלה לאמיל"); }
+  if (d.focus) { const t = tasks.find(x => x.id === d.focus); return put({ ...t, focus: !t.focus }, t); }
   if (d.ctl) { const r = ROSTER.find(x => x.id === d.ctl); return (async () => { for (const x of samePerson(d.ctl)) await updateDoc(doc(db, "gz_roster", x.id), { ctl: !r.ctl }).catch(() => toast("אין הרשאה")); })(); }
   if (d.uedit) return userDlg(d.uedit);
   if (d.unassign) { if (T.dataset.sure) return deleteDoc(doc(db, "gz_roster", d.unassign)).catch(() => toast("אין הרשאה")); T.dataset.sure = 1; T.textContent = "לחצו שוב לאישור"; }
 });
 document.addEventListener("change", async e => { const lb = e.target.dataset && e.target.dataset.link;
+  if (e.target.matches && e.target.matches("[data-zadd],[data-link]")) e.target.blur(); // בחירה שמבצעת פעולה מיד – לא "טקסט שלא נשמר"
   const za = e.target.dataset && e.target.dataset.zadd;
   if (za && e.target.value) { try { for (const r of samePerson(e.target.value)) await updateDoc(doc(db, "gz_roster", r.id), { keys: arrayUnion(za) }); toast("האחראי שויך"); syncRoles(true); } catch (x) { toast("אין הרשאה"); } return; }
   if (lb) { try { await setDoc(doc(db, "gz_meta", "main"), { links: { ...LINKS, [lb]: e.target.value } }, { merge: true }); toast("נשמר"); } catch (x) { toast("אין הרשאה"); } return; }
@@ -977,7 +1107,7 @@ else {
       else if (SUPER.includes(em)) { ME = { id: em, ...PROFILES.idan, profile: "idan" }; setDoc(doc(db, "gz_roster", em), { ...PROFILES.idan, profile: "idan" }).catch(e => console.warn(e)); }
       else ME = null;
       if (ME && !had) { const keep = unsub.shift(); subscribe(); unsub.unshift(keep); }
-      render();
+      had ? liveRender() : render();
     }, e => { console.warn(e); RULES_ERR = e.code === "permission-denied"; render(); }));
   });
 }

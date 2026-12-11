@@ -2,9 +2,9 @@
 // נטען מתוך Notesapp: const m = await import("../betzalel-gzarot/bridge.js"); await m.sendToZones({...})
 import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js";
-import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
+import { getFirestore, doc, getDoc, setDoc, collection, getDocs, query, where } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
-import { BLDS, ST, PRI, K, DEFZ, DEFT, TKW, PROFILES, SUPER } from "./shared.js?v=15";
+import { BLDS, ST, PRI, K, DEFZ, DEFT, TKW, PROFILES, SUPER, cleanTitle, isJunkLine, headerCtx, sameTitle, encodePhoto } from "./shared.js?v=16";
 
 const FBV = "12.6.0", SITE_KEY = "6Lds3z8uAAAAAEzfkbJHk4W-IMXm0P__ubcPpCYg";
 const AI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash"];
@@ -43,8 +43,14 @@ async function loadWorld(me) {
   const subsOf = (b, z) => z === "דירות" ? (apts[b] || []) : (((STRUCT[b] || []).find(x => x.n === z) || {}).subs || []);
   const keys = me.role === "mgr" ? BLDS.flatMap(b => zonesOf(b).map(z => K(b, z))) : (me.keys || []);
   let roster = [];
-  try { const { collection, getDocs } = await import(`https://www.gstatic.com/firebasejs/${FBV}/firebase-firestore.js`); roster = (await getDocs(collection(db, "gz_roster"))).docs.map(d => ({ id: d.id, ...d.data() })); } catch (e) {}
-  return { keys, trades, subsOf, roster };
+  try { roster = (await getDocs(collection(db, "gz_roster"))).docs.map(d => ({ id: d.id, ...d.data() })); } catch (e) {}
+  // משימות פתוחות קיימות – לזיהוי כפילויות (מאזין נפרד לכל גזרה, תואם לכללי האבטחה)
+  let open = [];
+  try {
+    const snaps = me.role === "mgr" || me.ctl ? [await getDocs(collection(db, "gz_tasks"))] : await Promise.all(keys.slice(0, 30).map(k => getDocs(query(collection(db, "gz_tasks"), where("key", "==", k)))));
+    open = snaps.flatMap(s => s.docs.map(d => ({ id: d.id, ...d.data() }))).filter(t => t.status !== "הושלם");
+  } catch (e) { console.warn("dups", e); }
+  return { keys, trades, subsOf, roster, open };
 }
 // זיהוי ימים מדויק מהטקסט: "ב׳-ד׳", "יום ג׳", "שני ורביעי", "כל השבוע"
 const DL = ["א", "ב", "ג", "ד", "ה", "ו"], DW = ["ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי"];
@@ -79,6 +85,7 @@ async function aiPlace(items, W, title, week) {
 תתי-גזרות: ${subsTxt || "אין"} (בדירות – sub הוא מספר הדירה בלבד)
 מקצועות: ${W.trades.join(", ")} (אם לא ברור – none)
 אנשים: ${Object.entries(PROFILES).map(([k, p]) => `${k}=${p.name}`).join(", ")} (owner רק אם נאמר שם במפורש, אחרת none)
+התעלם מכותרות, קווי הפרדה, תאריך הישיבה, נוכחים והערות 'לאימות'. משימה היא פעולה שמישהו צריך לבצע. אם שורה היא כותרת של יום או בניין, השתמש בה רק כהקשר (בניין ותאריך) למשימות שמתחתיה. title בלי כוכביות, # או סימני עיצוב.
 כללים: עבודה בתוך דירה → "דירות"; ספקים/אספקה/הזמנות → 'ספקים ולו"ז'; טופס 4/מכון התקנים/כיבוי אש/מעלית → "טופס 4"; לובי → "לובי ראשי"; חניון/מרתף → "מרתף -1" (אלא אם -2); חצר/גינון/פיתוח → "פיתוח".
 title: כותרת קצרה וברורה (אם הרשומה ריקה ויש תמונה – "תיעוד מצולם" + מיקום אם ידוע). priority "גבוהה" רק אם נאמר דחוף/קריטי. due רק אם נאמר מועד מפורש (YYYY-MM-DD). אל תמציא פרטים.
 ${week ? `לו"ז שבועי: השבוע מתחיל ביום א׳ ${week}. days = מערך של 6 ערכים (א׳,ב׳,ג׳,ד׳,ה׳,ו׳) – true בימים שבהם נאמר שהעבודה מתבצעת ("א׳-ב׳", "יום ג׳", "כל השבוע" = א׳–ה׳). אם לא נאמר יום – כל הערכים false. אל תנחש ימים.
@@ -91,26 +98,34 @@ ${items.map((x, i) => `${i}) ${x.text ? x.text.replace(/\s+/g, " ") : "(ללא �
   }
   throw last || new Error("AI");
 }
-async function shrink(blob, max = 1280) {
+// גרסה מלאה (1280, עד ~250KB) + thumb (320, עד ~25KB) – כמו באפליקציית הגזרות
+async function shrink(blob) {
   const url = URL.createObjectURL(blob);
-  try {
-    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
-    let w = img.naturalWidth, h = img.naturalHeight, s = Math.min(1, max / Math.max(w, h)); w = Math.round(w * s); h = Math.round(h * s);
-    const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, w, h); x.drawImage(img, 0, 0, w, h);
-    let q = 0.72, d = c.toDataURL("image/jpeg", q); while (d.length > 700000 && q > 0.35) { q -= 0.12; d = c.toDataURL("image/jpeg", q); }
-    return { data: d, w, h };
-  } finally { URL.revokeObjectURL(url); }
+  try { return encodePhoto(await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; })); }
+  finally { URL.revokeObjectURL(url); }
 }
 
 /**
  * items: [{ text, trade, blob, done }]  – כל פריט הופך למשימה אחת
  * onProgress(text) – עדכון מצב לתצוגה
  * מחזיר [{ i, id, title, bld, zone, sub, trade, owner }]
+ *   + out.skipped: [{ text, why }] – שורות שסוננו (כותרות, קווים, "לאימות", כפולות) ולא נשמרו
  */
 export async function sendToZones({ title = "", items = [], week = "", onProgress = () => {} }) {
   onProgress("מתחבר…"); const { email, me } = await connect();
   onProgress("טוען גזרות…"); const W = await loadWorld(me);
   if (!W.keys.length) { const e = new Error("לא שויכו לך גזרות."); e.code = "no-zones"; throw e; }
+  // סינון שורות זבל לפני ה-AI. כותרת יום/בניין לא נשמרת – רק נותנת הקשר (בניין, יום) למשימות שמתחתיה.
+  // פסקה ארוכה (מעל 180) מסוננת רק בטקסט מודבק, לא ברשומות Notesapp
+  const skipped = [], multi = items.some(it => it.extra && it.extra.source === "plan-text"); let ctx = { bld: "", day: -1 };
+  items = items.map((it, i) => ({ ...it, _i: i })).filter(it => {
+    const txt = String(it.text || "");
+    if (txt && isJunkLine(txt, { long: multi })) { const h = headerCtx(txt); if (h) ctx = { bld: h.bld || ctx.bld, day: h.day >= 0 ? h.day : ctx.day };
+      if (!it.blob) { skipped.push({ i: it._i, text: txt, why: "כותרת/שורת רקע" }); return false; } }
+    if (ctx.bld && !it.hintBld && W.keys.some(k => k.startsWith(ctx.bld + "|"))) it.hintBld = ctx.bld;
+    if (ctx.day >= 0) it.ctxDay = ctx.day;
+    return true;
+  });
   onProgress(`משבץ ${items.length} משימות עם בינה מלאכותית…`);
   let placed = [];
   try { placed = await aiPlace(items, W, title, week); } catch (e) { placed = []; }
@@ -123,16 +138,22 @@ export async function sendToZones({ title = "", items = [], week = "", onProgres
     const trade = it.trade || (W.trades.includes(p.trade) ? p.trade : "") || classify(it.text, W.trades);
     const owner = p.owner && p.owner !== "none" ? (W.roster.find(r => r.profile === p.owner) || {}).id : "";
     const zoneOwner = (W.roster.find(r => r.role !== "mgr" && r.profile !== "asad" && (r.keys || []).includes(key)) || {}).id;
-    const t = { id: uid("t"), title: String(p.title || it.text || "תיעוד מצולם").trim().slice(0, 200), bld: b, zone: z, key, sub: subs.includes(sx) ? sx : "", trade,
+    const t = { id: uid("t"), title: (cleanTitle(p.title || it.text) || "תיעוד מצולם").slice(0, 200), bld: b, zone: z, key, sub: subs.includes(sx) ? sx : "", trade,
       owner: owner || zoneOwner || (me.role === "mgr" ? "" : email), priority: PRI.includes(p.priority) ? p.priority : "רגילה", status: it.done ? "הושלם" : "פתוח",
       notes: [p.notes, it.text && p.title && it.text.trim() !== p.title ? "מהשטח: " + it.text.trim() : ""].filter(Boolean).join(" · ").slice(0, 900),
       due: /^\d{4}-\d{2}-\d{2}$/.test(p.due || "") ? p.due : "", focus: false, created: today(), updated: today(), closedAt: it.done ? today() : "", blockedAt: "",
       createdBy: email, updatedBy: email, at: Date.now() + i, photos: [], source: "notesapp", noteTitle: title, ...(it.extra || {}) };
-    if (week) { const pd = parseDays(it.text); const dd = pd || (Array.isArray(p.days) ? [0, 1, 2, 3, 4, 5].map(k => !!p.days[k]) : []); if (dd.some(Boolean)) { t.week = week; t.days = dd; } }
+    if (week) { const pd = parseDays(it.text); let dd = pd || (Array.isArray(p.days) ? [0, 1, 2, 3, 4, 5].map(k => !!p.days[k]) : []);
+      if (!dd.some(Boolean) && it.ctxDay >= 0) dd = [0, 1, 2, 3, 4, 5].map(k => k === it.ctxDay);
+      if (dd.some(Boolean)) { t.week = week; t.days = dd; } }
+    // כפילות מול משימה פתוחה באותו בניין וגזרה, או מול משימה קודמת באותו ייבוא – לא נשמרת (בלי תמונה)
+    const dup = !it.blob && W.open.find(o => o.bld === t.bld && (!t.sub || !o.sub || o.sub === t.sub || o.zone !== t.zone) && sameTitle(o.title, t.title));
+    if (dup) { skipped.push({ i: it._i, text: t.title, why: "כפולה: " + dup.title }); continue; }
     onProgress(`שומר ${i + 1}/${items.length}…`);
-    if (it.blob) { try { const im = await shrink(it.blob); const pid = uid("p"); await setDoc(doc(db, "gz_photos", pid), { task: t.id, key, data: im.data, w: im.w, h: im.h, at: Date.now(), by: email }); t.photos.push(pid); } catch (e) { console.warn("photo", e); } }
-    await setDoc(doc(db, "gz_tasks", t.id), t);
-    out.push({ i, id: t.id, title: t.title, bld: b, zone: z, sub: t.sub, trade: t.trade, owner: t.owner, ai: !!placed.length });
+    if (it.blob) { try { const im = await shrink(it.blob); const pid = uid("p"); await setDoc(doc(db, "gz_photos", pid), { task: t.id, key, data: im.data, thumb: im.thumb, w: im.w, h: im.h, at: Date.now(), by: email }); t.photos.push(pid); } catch (e) { console.warn("photo", e); } }
+    await setDoc(doc(db, "gz_tasks", t.id), t); // תמיד מסמך חדש (מזהה חדש) – הגשר לא מעדכן משימות קיימות, לכן אין דריסה
+    W.open.push(t); out.push({ i: it._i, id: t.id, title: t.title, bld: b, zone: z, sub: t.sub, trade: t.trade, owner: t.owner, ai: !!placed.length });
   }
+  out.skipped = skipped;
   return out;
 }
