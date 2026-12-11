@@ -1,8 +1,9 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-app.js";
 import { getAuth, onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js";
-import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, getDoc, onSnapshot, setDoc, updateDoc, arrayUnion, arrayRemove, deleteDoc, getDocs, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
+import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, getDoc, onSnapshot, setDoc, updateDoc, arrayUnion, arrayRemove, deleteDoc, getDocs, query, where, writeBatch, deleteField, FieldPath } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 import { BLDS, ZONES, ST, PRI, K, ALLKEYS, DEFZ, DEFT, TKW, PROFILES, SUPER } from "./shared.js?v=15";
+import { findDups, similarTo, pairKey } from "./dups.js?v=1";
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -36,6 +37,7 @@ if (configured) {
 }
 
 let USER = null, ME = null, ROSTER = [], tasks = [], unsub = [], F = { zone: "", panel: "", view: "", trade: "", sub: "", mode: "", tr: "" };
+let ALLT = [], DUPIGN = {}, DUPSEL = {}, DUPALL = false, dupCache = null; // ALLT = כל המשימות כולל ממוזגות (dupOf); tasks = בלי הממוזגות
 let RULES_ERR = false, LINKS = {}, PROJ = {}, CELLS = {}, PERR = {}, aptUnsub = [], MYPROJ = null, loginMsg = "";
 const isMgr = () => ME && ME.role === "mgr" && !F.view;
 const viewer = () => !F.view ? ME : F.view.startsWith("p:") ? { id: F.view, ...PROFILES[F.view.slice(2)] } : ROSTER.find(r => r.id === F.view);
@@ -58,7 +60,7 @@ async function del(id) { try { await deleteDoc(doc(db, "gz_tasks", id)); } catch
 function subscribe() {
   unsub.forEach(u => u()); unsub = [];
   unsub.push(onSnapshot(collection(db, "gz_roster"), s => { ROSTER = s.docs.map(d => ({ id: d.id, ...d.data() })); ME = ROSTER.find(r => r.id === USER.email.toLowerCase()) || ME; subTasks(); render(); }, e => console.warn(e)));
-  unsub.push(onSnapshot(doc(db, "gz_meta", "main"), s => { const md = s.exists() ? s.data() : {}; LINKS = md.links || {}; STRUCT = md.zones || {}; TRADES = md.trades || null; subApts(); render(); }, e => console.warn(e)));
+  unsub.push(onSnapshot(doc(db, "gz_meta", "main"), s => { const md = s.exists() ? s.data() : {}; LINKS = md.links || {}; DUPIGN = md.dupIgnore || {}; STRUCT = md.zones || {}; TRADES = md.trades || null; subApts(); render(); }, e => console.warn(e)));
   subTasks(); subPlan();
 }
 let taskUnsub = null, taskSig = "", migrated = false;
@@ -75,11 +77,11 @@ async function migrateSubs() {
 function subTasks() {
   const keys = ME.role === "mgr" || ME.ctl ? null : (ME.keys || []).slice(0, 30); const sig = keys ? keys.join(",") : "*";
   if (sig === taskSig && taskUnsub) return; if (taskUnsub) taskUnsub(); taskSig = sig;
-  if (keys && !keys.length) { tasks = []; taskUnsub = () => {}; return; }
+  if (keys && !keys.length) { tasks = []; ALLT = []; taskUnsub = () => {}; return; }
   const onErr = e => toast("שגיאת הרשאות: " + e.code), redraw = () => { if (!$("#dlg").open) render(); };
-  if (!keys) { taskUnsub = onSnapshot(collection(db, "gz_tasks"), s => { tasks = s.docs.map(d => ({ ...d.data(), id: d.id })); migrateSubs(); redraw(); }, onErr); return; }
+  if (!keys) { taskUnsub = onSnapshot(collection(db, "gz_tasks"), s => { ALLT = s.docs.map(d => ({ ...d.data(), id: d.id })); tasks = ALLT.filter(t => !t.dupOf); migrateSubs(); redraw(); }, onErr); return; }
   const parts = {}; // מאזין נפרד לכל גזרה – תואם לכללי האבטחה
-  const us = keys.map(k => onSnapshot(query(collection(db, "gz_tasks"), where("key", "==", k)), s => { parts[k] = s.docs.map(d => ({ ...d.data(), id: d.id })); tasks = Object.values(parts).flat(); redraw(); }, onErr));
+  const us = keys.map(k => onSnapshot(query(collection(db, "gz_tasks"), where("key", "==", k)), s => { parts[k] = s.docs.map(d => ({ ...d.data(), id: d.id })); ALLT = Object.values(parts).flat(); tasks = ALLT.filter(t => !t.dupOf); redraw(); }, onErr));
   taskUnsub = () => us.forEach(u => u());
 }
 
@@ -93,7 +95,7 @@ function viewOpts() {
 function topbar() {
   if (!ME) { $("#me").innerHTML = ""; return; }
   let h = `<span class="pill ${ME.role === "mgr" ? "or" : ME.x ? "tl" : ""}">${esc(ME.name)} · ${esc(ME.title)}</span>`;
-  if (ME.role === "mgr") h += `<select id="viewAs" style="width:auto;min-height:38px"><option value="">תמונת מצב מלאה</option>${viewOpts()}</select><button id="zonesBtn" style="min-height:38px">גזרות ואחראים</button><button id="admin" style="min-height:38px">משתמשים</button>`;
+  if (ME.role === "mgr") h += `<select id="viewAs" style="width:auto;min-height:38px"><option value="">תמונת מצב מלאה</option>${viewOpts()}</select><button id="zonesBtn" style="min-height:38px">גזרות ואחראים</button><button id="admin" style="min-height:38px">משתמשים</button><button id="dupsBtn" style="min-height:38px">🔁 כפולות${dupGroups().length ? " (" + dupGroups().length + ")" : ""}</button>`;
   h += `<a href="../photo-notes/" target="_blank" rel="noopener" class="nlink" title="פתקי שטח עם תמונות – משם מעבירים הכול לגזרות בלחיצה">📝 Notesapp</a><button id="logout" style="min-height:38px">יציאה</button>`;
   $("#me").innerHTML = h;
 }
@@ -104,6 +106,7 @@ function render() {
   if (!ME) return vPending();
   document.querySelectorAll(".bar button").forEach(b => b.classList.toggle("on", b.dataset.act === F.panel));
   const mine = tasks.filter(canSee);
+  if (F.panel === "dups") { if (isMgr()) return vDups(); F.panel = ""; }
   if (F.panel === "blocks") return vList("⛔ חסמים פתוחים – עולים לאמיל היום", mine.filter(t => t.status === "חסם"), "אין חסמים פתוחים.");
   if (F.panel === "focus") return vList("📌 משימות המוקד של אמיל", mine.filter(t => t.focus && isOpen(t)), "עוד לא נקבעו משימות מוקד.");
   if (F.panel === "chat") return renderChat();
@@ -159,6 +162,95 @@ function vZone(L) {
   h += `<div class="act" style="margin:0 0 12px">${F.view ? "" : `<button class="wa big" data-chat="${esc(F.zone + "|" + F.sub)}">💬 הכנסת משימות${F.sub ? " · " + esc(subLabel(zz, F.sub)) : ""}</button><button class="big" data-lozp="1">📅 לו"ז</button><button class="or big" data-add="${esc(F.zone)}">＋ משימה חדשה ב${esc(F.sub ? subLabel(zz, F.sub) : zz || "")}</button>`}</div>` + zoneBody(L, F.zone);
   $("#main").innerHTML = h;
 }
+/* ---------- משימות כפולות (מנהל) ---------- */
+function dupGroups() {
+  if (!ME || ME.role !== "mgr") return [];
+  if (dupCache && dupCache.src === tasks && dupCache.ign === DUPIGN && dupCache.all === DUPALL) return dupCache.g;
+  const g = findDups(DUPALL ? tasks : tasks.filter(isOpen), DUPIGN); dupCache = { src: tasks, ign: DUPIGN, all: DUPALL, g }; return g;
+}
+function dupHint(t, pool) { const sm = similarTo(t, pool); return sm.length ? `<div class="meta" style="color:#B45309;font-weight:600">⚠️ דומה ל: ${sm.map(x => esc(x.t.title)).join(", ")}. אפשר "הסר", או לשמור בכל זאת.</div>` : ""; }
+const DUP_F = [["bld", "בניין", t => "בצלאל " + t.bld], ["zone", "גזרה", t => t.zone], ["sub", "תת-גזרה", t => subLabel(t.zone, t.sub)], ["trade", "מקצוע", t => t.trade || ""], ["owner", "אחראי", t => nameOf(t.owner) || "ללא אחראי"],
+  ["status", "סטטוס", t => t.status], ["due", "יעד", t => dmy(t.due)], ["created", "נוצרה", t => dmy(t.created)], ["photos", "תמונות", t => String((t.photos || []).length)], ["plan", 'לו"ז', t => planOf(t, t.week) ? "שבוע " + dmy(t.week) : ""]];
+const dupInfo = t => (t.owner ? 2 : 0) + (t.trade ? 1 : 0) + ((t.photos || []).length ? 2 : 0) + (planOf(t, t.week) ? 2 : 0) + (t.notes ? 1 : 0) + (t.due ? 1 : 0);
+const dupAge = t => t.at || Date.parse(t.created || "2100-01-01");
+const dupDefault = L => L.slice().sort((a, b) => dupInfo(b) - dupInfo(a) || dupAge(a) - dupAge(b))[0].id;
+function vDups() {
+  const y = window.scrollY, G = dupGroups();
+  let h = `<h1>🔁 משימות כפולות (${G.length} קבוצות)</h1><p class="sub">משימות שנראות כפולות באותו בניין. בוחרים איזו להשאיר ולוחצים "מזג", או מסמנים "לא כפולות". שום דבר לא משתנה בלי לחיצה ואישור.</p>
+  <div class="act" style="margin:4px 0 14px"><button data-panelclose>חזרה</button><button data-dupall>${DUPALL ? "רק משימות פתוחות" : "כולל משימות סגורות"}</button></div>`;
+  if (!G.length) h += `<div class="empty">לא נמצאו משימות כפולות.</div>`;
+  for (const g of G) {
+    const L = g.ids.map(id => tasks.find(t => t.id === id)).filter(Boolean); if (L.length < 2) continue;
+    const gk = L.map(t => t.id).sort().join(",");
+    if (!L.some(t => t.id === DUPSEL[gk])) DUPSEL[gk] = dupDefault(L);
+    const diff = Object.fromEntries(DUP_F.map(([k, , f]) => [k, new Set(L.map(f)).size > 1]));
+    h += `<div class="task dupg"><div class="meta">דמיון ${Math.round(g.score * 100)}% · ${L.length} משימות</div>` + L.map(t => { const on = DUPSEL[gk] === t.id;
+      return `<label class="dupt ${on ? "on" : ""}"><input type="radio" name="dk${esc(gk)}" data-dupkeep="${esc(gk)}|${esc(t.id)}" ${on ? "checked" : ""}><span><span class="t">${esc(t.title)}</span>
+      <span class="meta">${DUP_F.map(([k, l, f]) => `<span class="${diff[k] ? "dd" : ""}">${l}: ${esc(f(t) || "—")}</span>`).join(" · ")}</span>${t.notes ? `<span class="meta">${esc(String(t.notes).slice(0, 120))}${String(t.notes).length > 120 ? "…" : ""}</span>` : ""}
+      <span class="meta keep">${on ? "✓ זו תישאר" : "להשאיר את זו"}</span></span></label>`; }).join("") +
+      `<div class="acts"><button class="or" data-dupmerge="${esc(gk)}">מזג</button><button data-dupign="${esc(gk)}">לא כפולות</button></div></div>`;
+  }
+  const M = ALLT.filter(t => t.dupOf).sort((a, b) => (b.mergedAt || 0) - (a.mergedAt || 0)).slice(0, 20);
+  if (M.length) h += `<h2>מוזגו לאחרונה</h2>` + M.map(t => { const k = ALLT.find(x => x.id === t.dupOf);
+    return `<div class="task"><div class="t">${esc(t.title)}</div><div class="meta">מוזגה לתוך: ${esc(k ? k.title : "משימה שנמחקה")}${t.mergedAt ? " · " + new Date(t.mergedAt).toLocaleDateString("he-IL") : ""}</div><div class="acts"><button data-dupundo="${esc(t.id)}">בטל מיזוג</button></div></div>`; }).join("");
+  const I = Object.keys(DUPIGN);
+  if (I.length) h += `<h2>סומנו "לא כפולות"</h2>` + I.map(k => { const [a, b] = k.split("|").map(id => ALLT.find(t => t.id === id));
+    return `<div class="task"><div class="meta">${esc(a ? a.title : "(נמחקה)")} ⟷ ${esc(b ? b.title : "(נמחקה)")}</div><div class="acts"><button class="sm" data-dupunig="${esc(k)}">בטל סימון</button></div></div>`; }).join("");
+  $("#main").innerHTML = h; window.scrollTo(0, y);
+}
+function undoToast(msg, fn) {
+  const d = document.createElement("div"); d.style.cssText = "position:fixed;bottom:84px;inset-inline:16px;margin:auto;max-width:420px;background:#0F172A;color:#fff;padding:10px 14px;border-radius:10px;z-index:20;display:flex;gap:10px;align-items:center;justify-content:space-between";
+  d.innerHTML = `<span>${esc(msg)}</span>`; const b = document.createElement("button"); b.textContent = "בטל"; b.style.cssText = "min-height:34px;font-size:14px"; b.onclick = () => { d.remove(); fn(); }; d.appendChild(b);
+  document.body.appendChild(d); setTimeout(() => d.remove(), 10000);
+}
+const SORD = { "פתוח": 1, "בטיפול": 2, "חסם": 3 };
+async function mergeGroup(gk) {
+  const ids = gk.split(","), keepId = DUPSEL[gk] || ids[0];
+  const keep = tasks.find(t => t.id === keepId), others = ids.filter(id => id !== keepId).map(id => tasks.find(t => t.id === id)).filter(Boolean);
+  if (!keep || !others.length) return toast("הקבוצה השתנתה – נסו שוב");
+  if (!confirm(`למזג ${others.length === 1 ? "משימה אחת" : others.length + " משימות"} לתוך "${keep.title}"?\n\nלמשימה שנשארת יתווספו התמונות, ההערות והשיבוץ בלו"ז, וגם אחראי, מקצוע ויעד אם חסרים לה.\nהכפולות לא יימחקו: הן יסומנו כממוזגות ויוסתרו מהרשימות. אפשר לבטל.`)) return;
+  const all = [keep, ...others], up = {};
+  const ph = [...new Set(all.flatMap(t => t.photos || []))]; if (ph.length !== (keep.photos || []).length) up.photos = ph;
+  let notes = String(keep.notes || "").trim();
+  for (const o of others) { const n = String(o.notes || "").trim(); const add = ["מוזג מ: " + o.title]; if (n && !notes.includes(n)) add.push(n); notes = (notes ? notes + "\n" : "") + add.join("\n"); }
+  up.notes = notes;
+  for (const f of ["owner", "trade", "due"]) if (!keep[f]) { const v = others.find(o => o[f]); if (v) up[f] = v[f]; }
+  if (!keep.sub) { const v = others.find(o => o.sub && o.key === keep.key); if (v) up.sub = v.sub; }
+  const pi = all.map(t => PRI.indexOf(t.priority)).filter(i => i >= 0); if (pi.length && PRI[Math.min(...pi)] !== keep.priority) up.priority = PRI[Math.min(...pi)];
+  if (!keep.focus && others.some(o => o.focus)) up.focus = true;
+  const open = all.filter(isOpen);
+  if (open.length) { const best = open.reduce((a, b) => (SORD[b.status] || 0) > (SORD[a.status] || 0) ? b : a);
+    if (best.status !== keep.status) { up.status = best.status; up.closedAt = ""; if (best.status === "חסם") up.blockedAt = best.blockedAt || today(); } }
+  let plan = planOf(keep, keep.week) ? { week: keep.week, days: planOf(keep, keep.week).slice() } : null, planCh = false;
+  for (const o of others) { const op = planOf(o, o.week); if (!op) continue;
+    if (!plan) { plan = { week: o.week, days: op.slice() }; planCh = true; }
+    else if (plan.week === o.week) { const nd = plan.days.map((v, i) => !!(v || op[i])); if (nd.some((v, i) => v !== !!plan.days[i])) { plan.days = nd; planCh = true; } } }
+  if (planCh) { up.week = plan.week; up.days = plan.days; }
+  up.updated = today(); up.updatedBy = USER.email;
+  try { await updateDoc(doc(db, "gz_tasks", keep.id), up); } catch (e) { return toast("המיזוג נכשל – " + (e.code || "אין חיבור")); }
+  const me = USER.email.toLowerCase(), at = Date.now(), done = [];
+  for (const o of others) {
+    try { await updateDoc(doc(db, "gz_tasks", o.id), { status: "הושלם", closedAt: today(), prevStatus: o.status || "פתוח", dupOf: keep.id, mergedBy: me, mergedAt: at, updated: today(), updatedBy: USER.email }); done.push(o.id); }
+    catch (e) { toast("חלק מהמיזוג נכשל – " + (e.code || "אין חיבור")); }
+  }
+  delete DUPSEL[gk];
+  if (done.length) undoToast(`מוזגו ${done.length} לתוך "${keep.title}"`, () => undoMerge(done));
+}
+async function undoMerge(ids) {
+  let n = 0;
+  for (const id of ids) { const t = ALLT.find(x => x.id === id); if (!t || !t.dupOf) continue; const ps = t.prevStatus || "פתוח";
+    try { await updateDoc(doc(db, "gz_tasks", id), { status: ps, closedAt: ps === "הושלם" ? (t.closedAt || today()) : "", dupOf: deleteField(), prevStatus: deleteField(), mergedBy: deleteField(), mergedAt: deleteField(), updated: today(), updatedBy: USER.email }); n++; }
+    catch (e) { toast("הביטול נכשל – " + (e.code || "אין חיבור")); } }
+  if (n) toast(n === 1 ? "המשימה חזרה לרשימות" : `${n} משימות חזרו לרשימות`);
+}
+async function ignoreGroup(gk) {
+  const ids = gk.split(","); if (!confirm(`לסמן את ${ids.length} המשימות האלה כ"לא כפולות"?\nהן לא יוצגו כאן שוב כקבוצה. אפשר לבטל את הסימון בתחתית המסך.`)) return;
+  const me = USER.email.toLowerCase(), at = Date.now(), m = {};
+  for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) m[pairKey(ids[i], ids[j])] = { by: me, at };
+  try { await setDoc(doc(db, "gz_meta", "main"), { dupIgnore: m }, { merge: true }); delete DUPSEL[gk]; toast("סומן"); } catch (e) { toast("אין הרשאה או אין חיבור"); }
+}
+async function unignorePair(k) { try { await updateDoc(doc(db, "gz_meta", "main"), new FieldPath("dupIgnore", k), deleteField()); toast("הסימון בוטל"); } catch (e) { toast("אין הרשאה או אין חיבור"); } }
+
 function vList(title, L, emptyMsg) { $("#main").innerHTML = `<h1>${title}</h1><div class="act" style="margin:4px 0 14px"><button data-panelclose>חזרה</button></div>` + (L.sort((a, b) => rank(a) - rank(b)).map(card).join("") || `<div class="empty">${emptyMsg}</div>`); }
 function card(t) {
   const si = ST.indexOf(t.status), ed = canEdit(t), mgr = isMgr(); const late = t.due && isOpen(t) && t.due < today();
@@ -475,7 +567,7 @@ function aiDlg() {
 }
 function aiList(ai) {
   $("#aiR").innerHTML = `${ai ? "" : `<div class="note">הבינה המלאכותית לא זמינה כרגע – שובץ לפי מילות מפתח. בדקו לפני שמירה.<br><span dir="ltr" style="font-size:12px;color:var(--mut)">${esc(aiErr)}</span></div>`}<h2 style="margin-top:14px">${AIP.length} משימות לאישור</h2>` +
-    AIP.map((t, i) => `<div class="task"><div class="head"><div><div class="t">${esc(t.title)}</div><div class="meta">בצלאל ${esc(t.bld)} · <b>${esc(t.zone)}</b>${t.sub ? " · " + esc(subLabel(t.zone, t.sub)) : ""}${t.trade ? " · " + esc(t.trade) : ""} · ${esc(nameOf(t.owner) || "ללא אחראי")} · עדיפות ${esc(t.priority)}${t.due ? " · יעד " + dmy(t.due) : ""}${t.focus ? " · 📌 מוקד" : ""}</div>${t.notes ? `<div class="meta">${esc(t.notes)}</div>` : ""}${t._moved ? '<div class="meta" style="color:var(--red)">הגזרה הוחלפה לגזרה שמותרת לך</div>' : ""}</div><span class="st s${ST.indexOf(t.status)}">${esc(t.status)}</span></div>
+    AIP.map((t, i) => `<div class="task"><div class="head"><div><div class="t">${esc(t.title)}</div><div class="meta">בצלאל ${esc(t.bld)} · <b>${esc(t.zone)}</b>${t.sub ? " · " + esc(subLabel(t.zone, t.sub)) : ""}${t.trade ? " · " + esc(t.trade) : ""} · ${esc(nameOf(t.owner) || "ללא אחראי")} · עדיפות ${esc(t.priority)}${t.due ? " · יעד " + dmy(t.due) : ""}${t.focus ? " · 📌 מוקד" : ""}</div>${t.notes ? `<div class="meta">${esc(t.notes)}</div>` : ""}${t._moved ? '<div class="meta" style="color:var(--red)">הגזרה הוחלפה לגזרה שמותרת לך</div>' : ""}${dupHint(t, [...tasks.filter(isOpen), ...AIP.slice(0, i)])}</div><span class="st s${ST.indexOf(t.status)}">${esc(t.status)}</span></div>
     <div class="acts"><button data-aied="${i}">עריכה</button><button data-aidel="${i}" style="color:var(--red)">הסר</button></div></div>`).join("") +
     `<div class="act"><button class="or big" id="aiSave">✓ הוסף ${AIP.length > 1 ? "את כל ה-" + AIP.length : "משימה"}</button></div>`;
   $("#aiSave").onclick = async () => { const L = AIP.map(({ _moved, ...t }) => t); $("#dlg").close(); for (const t of L) await put(t); toast(`נוספו ${L.length} משימות`); };
@@ -566,14 +658,16 @@ async function placeTasks(text, imgsByTask) {
     if (it.trade) t.trade = it.trade;
     t._imgs = it.imgs; out.push(t);
   }
-  const me = USER.email.toLowerCase(), saved = [];
+  const me = USER.email.toLowerCase(), saved = [], pool = tasks.filter(isOpen), sims = new Map();
   for (const t0 of out) {
+    const sm = similarTo(t0, pool); if (sm.length) sims.set(t0.id, sm);
     const { _moved, _imgs, ...t } = t0; t.createdBy = me; t.at = Date.now(); t.photos = [];
     t.key = K(t.bld, t.zone);
     for (const im of _imgs || []) { const pid = "p" + uid().slice(1); try { await setDoc(doc(db, "gz_photos", pid), { task: t.id, key: t.key, data: im.data, w: im.w, h: im.h, at: Date.now(), by: me }); PHOTOS[pid] = im.data; t.photos.push(pid); } catch (e) { toast("התמונה לא נשמרה – " + (e.code || "")); } }
     await put(t); saved.push(t);
   }
   if (saved.length) CH.sys = [`✨ שובצו ${saved.length} משימות: ${saved.map(t => `<b>${esc(t.title)}</b> → בצלאל ${esc(t.bld)} · ${esc(t.zone)}${t.sub ? " · " + esc(subLabel(t.zone, t.sub)) : ""}${t.trade ? " · " + esc(t.trade) : ""}`).join(" | ")} <button data-cundo="${saved.map(t => t.id).join(",")}">↩️ בטל</button>`];
+  for (const t of saved) { const sm = sims.get(t.id); if (sm) CH.sys.push(`⚠️ <b>${esc(t.title)}</b> דומה ל: ${sm.map(x => "<b>" + esc(x.t.title) + "</b>").join(", ")} <button data-cundo="${t.id}">לא לשמור</button>`); }
   return saved;
 }
 async function chatSend() {
@@ -906,6 +1000,12 @@ document.addEventListener("click", e => {
   if (T.id === "logout") return signOut(auth);
   if (T.id === "admin") { F.panel = "admin"; MYPROJ = null; return render(); }
   if (T.id === "zonesBtn") { F.panel = "zones"; return render(); }
+  if (T.id === "dupsBtn") { F.panel = "dups"; F.view = ""; render(); return window.scrollTo(0, 0); }
+  if ("dupall" in d) { DUPALL = !DUPALL; return render(); }
+  if (d.dupmerge) return mergeGroup(d.dupmerge);
+  if (d.dupign) return ignoreGroup(d.dupign);
+  if (d.dupunig) return unignorePair(d.dupunig);
+  if (d.dupundo) return undoMerge([d.dupundo]);
   if (d.znew || d.zsave || d.zdel || d.zrm) return zAct(d, T);
   if ("sub" in d) { F.sub = d.sub; return render(); }
   if ("mode" in d) { F.mode = d.mode; return render(); }
@@ -953,6 +1053,7 @@ document.addEventListener("click", e => {
   if (d.unassign) { if (T.dataset.sure) return deleteDoc(doc(db, "gz_roster", d.unassign)).catch(() => toast("אין הרשאה")); T.dataset.sure = 1; T.textContent = "לחצו שוב לאישור"; }
 });
 document.addEventListener("change", async e => { const lb = e.target.dataset && e.target.dataset.link;
+  const dk = e.target.dataset && e.target.dataset.dupkeep; if (dk) { const i = dk.lastIndexOf("|"); DUPSEL[dk.slice(0, i)] = dk.slice(i + 1); return render(); }
   const za = e.target.dataset && e.target.dataset.zadd;
   if (za && e.target.value) { try { for (const r of samePerson(e.target.value)) await updateDoc(doc(db, "gz_roster", r.id), { keys: arrayUnion(za) }); toast("האחראי שויך"); syncRoles(true); } catch (x) { toast("אין הרשאה"); } return; }
   if (lb) { try { await setDoc(doc(db, "gz_meta", "main"), { links: { ...LINKS, [lb]: e.target.value } }, { merge: true }); toast("נשמר"); } catch (x) { toast("אין הרשאה"); } return; }
@@ -968,7 +1069,7 @@ else {
     if (em) signInWithEmailLink(auth, em, location.href).then(() => history.replaceState(null, "", location.pathname)).catch(() => { loginMsg = "הקישור לא תקף או שפג תוקפו – בקשו קישור חדש."; render(); });
   }
   onAuthStateChanged(auth, async u => {
-    USER = u; ME = null; tasks = []; if (taskUnsub) taskUnsub(); taskUnsub = null; taskSig = ""; unsub.forEach(x => x()); unsub = []; aptUnsub.forEach(x => x()); aptUnsub = []; PL.unsub.forEach(x => x()); PL.unsub = []; PROJ = {}; CELLS = {}; PERR = {}; LINKS = {};
+    USER = u; ME = null; tasks = []; ALLT = []; DUPSEL = {}; dupCache = null; if (taskUnsub) taskUnsub(); taskUnsub = null; taskSig = ""; unsub.forEach(x => x()); unsub = []; aptUnsub.forEach(x => x()); aptUnsub = []; PL.unsub.forEach(x => x()); PL.unsub = []; PROJ = {}; CELLS = {}; PERR = {}; LINKS = {};
     if (!u) return render();
     const em = u.email.toLowerCase();
     unsub.push(onSnapshot(doc(db, "gz_roster", em), s => {
