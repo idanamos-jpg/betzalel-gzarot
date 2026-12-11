@@ -2,7 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/12.6.0/firebas
 import { getAuth, onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, signInWithRedirect, sendSignInLinkToEmail, isSignInWithEmailLink, signInWithEmailLink } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js";
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager, collection, doc, getDoc, onSnapshot, setDoc, updateDoc, arrayUnion, arrayRemove, deleteDoc, getDocs, query, where, writeBatch } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
-import { BLDS, ZONES, ST, PRI, K, ALLKEYS, DEFZ, DEFT, TKW, PROFILES, SUPER, cleanTitle, isJunkLine, headerCtx, sameTitle } from "./shared.js?v=16";
+import { BLDS, ZONES, ST, PRI, K, ALLKEYS, DEFZ, DEFT, TKW, PROFILES, SUPER, cleanTitle, isJunkLine, headerCtx, sameTitle, encodePhoto } from "./shared.js?v=16";
 
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -65,7 +65,18 @@ async function put(t, base = tasks.find(x => x.id === t.id)) {
     await updateDoc(doc(db, "gz_tasks", t.id), up);
   } catch (e) { toast((e.code === "not-found" ? "המשימה נמחקה בינתיים" : "אין הרשאה או אין חיבור") + " – " + (e.code || "")); }
 }
-async function del(id) { try { await deleteDoc(doc(db, "gz_tasks", id)); } catch (e) { toast("אין הרשאה למחיקה"); } }
+async function del(id) {
+  const t = tasks.find(x => x.id === id) || { id, photos: [] };
+  try { await deleteDoc(doc(db, "gz_tasks", id)); } catch (e) { return toast("אין הרשאה למחיקה"); }
+  await delPhotos(t);
+}
+// מחיקת התמונות של משימה שנמחקה: מה שרשום ב-photos וגם כל מסמך ב-gz_photos שמצביע עליה (task)
+async function delPhotos(t) {
+  const ids = new Set(t.photos || []);
+  try { const q = ME.role === "mgr" ? query(collection(db, "gz_photos"), where("task", "==", t.id)) : query(collection(db, "gz_photos"), where("task", "==", t.id), where("key", "==", t.key));
+    (await getDocs(q)).docs.forEach(d => ids.add(d.id)); } catch (e) { console.warn("photos", e); }
+  for (const p of ids) { await deleteDoc(doc(db, "gz_photos", p)).catch(e => console.warn("photo", p, e)); delete PHOTOS[p]; delete THUMB[p]; }
+}
 
 /* ---------- מינויים לנתונים ---------- */
 function subscribe() {
@@ -563,7 +574,7 @@ function aiReopen() { if (!AIP.length) return; openDlg(`<h2>✨ משימות ל�
 
 /* ================= צ'אט הכנסת משימות – בסגנון Notesapp ================= */
 const CH = { ctx: { b: "", z: "", sub: "" }, pending: [], sys: [], pv: { items: [], idx: 0 }, stick: true };
-const PHOTOS = {}; // pid -> dataURL
+const PHOTOS = {}, THUMB = {}; // pid -> dataURL (מלאה / מוקטנת)
 const ctxLabel = c => !c.b ? "כל הגזרות – הבינה המלאכותית תשבץ" : `בצלאל ${c.b}${c.z ? " · " + c.z : ""}${c.sub ? " · " + subLabel(c.z, c.sub) : ""}`;
 function openChat(ctx) {
   CH.ctx = ctx || { b: "", z: "", sub: "" }; CH.sys = []; CH.stick = true; F.panel = "chat";
@@ -581,12 +592,29 @@ const hhmm = ms => { if (!ms) return ""; const d = new Date(ms); return pad(d.ge
 const dayLbl = s => s === today() ? "היום" : dmy(s);
 function photoHtml(t) {
   const ps = t.photos || []; if (!ps.length) return "";
-  ps.forEach(loadPhoto);
-  return `<div class="c-ph ${ps.length > 1 ? "multi" : ""}">${ps.slice(0, 4).map((p, i) => `<img data-cphoto="${esc(p)}" ${PHOTOS[p] ? `src="${PHOTOS[p]}"` : ""} alt="">${i === 3 && ps.length > 4 ? `<b>+${ps.length - 4}</b>` : ""}`).join("")}</div>`;
+  ps.slice(0, 4).forEach(loadThumb); // ברשימה ובצ'אט – רק התמונה המוקטנת; המלאה נטענת בלחיצה
+  return `<div class="c-ph ${ps.length > 1 ? "multi" : ""}">${ps.slice(0, 4).map((p, i) => { const src = THUMB[p] || PHOTOS[p]; return `<img data-cphoto="${esc(p)}" ${src ? `src="${src}"` : ""} alt="" loading="lazy">${i === 3 && ps.length > 4 ? `<b>+${ps.length - 4}</b>` : ""}`; }).join("")}</div>`;
 }
-async function loadPhoto(pid) {
-  if (PHOTOS[pid] !== undefined) return; PHOTOS[pid] = "";
-  try { const s = await getDoc(doc(db, "gz_photos", pid)); if (s.exists()) { PHOTOS[pid] = s.data().data; document.querySelectorAll(`img[data-cphoto="${CSS.escape(pid)}"]`).forEach(i => i.src = PHOTOS[pid]); } } catch (e) { console.warn(e); }
+const setImgs = (pid, src) => document.querySelectorAll(`img[data-cphoto="${CSS.escape(pid)}"]`).forEach(i => { if (!i.getAttribute("src")) i.src = src; });
+// thumb בלבד: קריאת REST עם mask על השדה thumb (ה-SDK תמיד מוריד את כל המסמך). תמונה ישנה בלי thumb, או כשה-REST לא זמין – נטענת המלאה כמו קודם.
+async function loadThumb(pid) {
+  if (THUMB[pid] !== undefined || PHOTOS[pid]) return; THUMB[pid] = "";
+  let v = "";
+  try {
+    const tok = await auth.currentUser.getIdToken();
+    const r = await fetch(`https://firestore.googleapis.com/v1/projects/${firebaseConfig.projectId}/databases/(default)/documents/gz_photos/${encodeURIComponent(pid)}?mask.fieldPaths=thumb`, { headers: { Authorization: "Bearer " + tok } });
+    if (r.ok) { const j = await r.json(); v = (((j.fields || {}).thumb) || {}).stringValue || ""; }
+  } catch (e) { console.warn("thumb", e); }
+  if (!v) { await loadPhoto(pid); v = PHOTOS[pid] || ""; }
+  THUMB[pid] = v; if (v) setImgs(pid, v);
+}
+const PLOAD = {}; // טעינות מלאות שבדרך – לא טוענים פעמיים
+function loadPhoto(pid) {
+  if (PHOTOS[pid]) return Promise.resolve(PHOTOS[pid]);
+  return PLOAD[pid] || (PLOAD[pid] = (async () => {
+    try { const s = await getDoc(doc(db, "gz_photos", pid)); if (s.exists()) { const x = s.data(); PHOTOS[pid] = x.data; if (x.thumb && !THUMB[pid]) THUMB[pid] = x.thumb; setImgs(pid, x.thumb || x.data); } } catch (e) { console.warn(e); }
+    delete PLOAD[pid]; return PHOTOS[pid] || "";
+  })());
 }
 function renderChat() {
   const c = CH.ctx; $("#cSub").textContent = ctxLabel(c);
@@ -660,7 +688,7 @@ async function saveChatTasks(out) {
   for (const t0 of out) {
     const { _imgs, ...rest } = t0, t = stripTmp(rest); t.createdBy = me; t.at = Date.now(); t.photos = [];
     t.key = K(t.bld, t.zone);
-    for (const im of _imgs || []) { const pid = "p" + uid().slice(1); try { await setDoc(doc(db, "gz_photos", pid), { task: t.id, key: t.key, data: im.data, w: im.w, h: im.h, at: Date.now(), by: me }); PHOTOS[pid] = im.data; t.photos.push(pid); } catch (e) { toast("התמונה לא נשמרה – " + (e.code || "")); } }
+    for (const im of _imgs || []) { const pid = "p" + uid().slice(1); try { await setDoc(doc(db, "gz_photos", pid), { task: t.id, key: t.key, data: im.data, thumb: im.thumb, w: im.w, h: im.h, at: Date.now(), by: me }); PHOTOS[pid] = im.data; THUMB[pid] = im.thumb; t.photos.push(pid); } catch (e) { toast("התמונה לא נשמרה – " + (e.code || "")); } }
     await put(t); saved.push(t);
   }
   if (saved.length) CH.sys = [`✨ שובצו ${saved.length} משימות: ${saved.map(t => `<b>${esc(t.title)}</b> → בצלאל ${esc(t.bld)} · ${esc(t.zone)}${t.sub ? " · " + esc(subLabel(t.zone, t.sub)) : ""}${t.trade ? " · " + esc(t.trade) : ""}`).join(" | ")} <button data-cundo="${saved.map(t => t.id).join(",")}">↩️ בטל</button>`];
@@ -676,13 +704,8 @@ async function chatSend() {
 const growC = () => { const t = $("#cIn"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 140) + "px"; $("#cSend").disabled = !t.value.trim(); };
 /* ---- תמונות: דחיסה, תצוגה מקדימה, סימון ---- */
 const loadImg = src => new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = src; });
-async function shrink(src, max = 1280) {
-  const img = await loadImg(src); let w = img.naturalWidth, h = img.naturalHeight; const s = Math.min(1, max / Math.max(w, h)); w = Math.round(w * s); h = Math.round(h * s);
-  const cv = document.createElement("canvas"); cv.width = w; cv.height = h; const x = cv.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, w, h); x.drawImage(img, 0, 0, w, h);
-  let q = 0.72, d = cv.toDataURL("image/jpeg", q); while (d.length > 700000 && q > 0.35) { q -= 0.12; d = cv.toDataURL("image/jpeg", q); }
-  if (d.length > 700000) return shrink(d, Math.round(max * 0.7));
-  return { data: d, w, h };
-}
+// גרסה מלאה (1280, עד ~250KB) + thumb (320, עד ~25KB) – נשמרים באותו מסמך ב-gz_photos
+async function shrink(src) { return encodePhoto(await loadImg(src)); }
 function addFiles(files) {
   files = [...files].filter(f => f.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name)); if (!files.length) return;
   const open = !$("#cPv").hidden; if (!open) CH.pv = { items: [], idx: 0 };
@@ -768,10 +791,20 @@ function bindChat() {
   $("#cLb").onclick = () => { $("#cLb").hidden = true; };
 }
 async function undoPlaced(ids) {
-  for (const id of ids) { const t = tasks.find(x => x.id === id); for (const p of (t && t.photos) || []) await deleteDoc(doc(db, "gz_photos", p)).catch(() => {}); await del(id); }
+  for (const id of ids) await del(id); // del מוחק גם את התמונות
   CH.sys = ["↩️ המשימות בוטלו."]; renderChat();
 }
-function showPhoto(pid) { if (!PHOTOS[pid]) return; $("#cLbImg").src = PHOTOS[pid]; $("#cLb").hidden = false; }
+// פתיחת תמונה: מציגים מיד את המוקטנת (אם יש), טוענים את המלאה ומחליפים כשהיא מוכנה (onload) – בלי המתנה קבועה
+let lbPid = "";
+async function showPhoto(pid) {
+  const lb = $("#cLb"), im = $("#cLbImg"); lbPid = pid;
+  if (THUMB[pid] || PHOTOS[pid]) im.src = THUMB[pid] || PHOTOS[pid]; else im.removeAttribute("src");
+  lb.hidden = false; lb.classList.add("loading");
+  const full = await loadPhoto(pid);
+  if (lbPid !== pid || lb.hidden) return;
+  if (!full) { lb.classList.remove("loading"); if (!im.getAttribute("src")) { lb.hidden = true; toast("התמונה לא נטענה"); } return; }
+  const pre = new Image(); pre.onload = pre.onerror = () => { if (lbPid === pid && !lb.hidden) { im.src = full; lb.classList.remove("loading"); } }; pre.src = full;
+}
 
 
 /* ================= לו"ז שבועי ודיווח יומי – מובנה באפליקציית הגזרות (נפרד מאפליקציית הלו"ז) ================= */
@@ -1037,7 +1070,7 @@ document.addEventListener("click", e => {
   if (d.gotot) { const t = tasks.find(y => y.id === d.gotot); if (t) { F.panel = ""; F.zone = t.key; F.sub = t.sub || ""; F.mode = ""; F.tr = ""; jumpZone = true; } return render(); }
   if ("chat" in d) { const [b, z, sub] = (d.chat || "").split("|"); return openChat({ b: b || "", z: z || "", sub: sub || "" }); }
   if (d.cundo) return undoPlaced(d.cundo.split(","));
-  if (d.cphoto) { loadPhoto(d.cphoto); return setTimeout(() => showPhoto(d.cphoto), PHOTOS[d.cphoto] ? 0 : 900); }
+  if (d.cphoto) return showPhoto(d.cphoto);
   if (d.add) return editDlg(null, d.add);
   if (d.edit) return editDlg(tasks.find(t => t.id === d.edit));
   if (d.set) { const [id, s] = d.set.split("|"), b = tasks.find(x => x.id === id); const t = { ...b, status: s }; t.closedAt = s === "הושלם" ? today() : ""; return put(t, b); }

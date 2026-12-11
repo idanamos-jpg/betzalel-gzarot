@@ -69,3 +69,25 @@ export function sameTitle(a, b) {
   const x = normTitle(a), y = normTitle(b); if (!x || !y) return false; if (x === y) return true;
   const [s, l] = x.length <= y.length ? [x, y] : [y, x]; return s.length >= 12 && l.includes(s);
 }
+
+/* ---------- תמונות: גרסה מלאה (צלע 1280, עד ~250KB) + thumb (צלע 320, עד ~25KB) ---------- */
+export const PHOTO_FULL = { side: 1280, max: 250000 }, PHOTO_THUMB = { side: 320, max: 25000 }; // max = אורך ה-dataURL שנשמר במסמך
+function encodeJpeg(img, { side, max }) {
+  const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+  let s = Math.min(1, side / Math.max(W, H)), out = null;
+  for (let k = 0; k < 6; k++) {
+    const w = Math.max(1, Math.round(W * s)), h = Math.max(1, Math.round(H * s));
+    const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d");
+    x.fillStyle = "#fff"; x.fillRect(0, 0, w, h); x.imageSmoothingQuality = "high"; x.drawImage(img, 0, 0, w, h);
+    let q = 0.8, d = c.toDataURL("image/jpeg", q);
+    while (d.length > max && q > 0.45) { q -= 0.08; d = c.toDataURL("image/jpeg", q); }
+    out = { data: d, w, h }; if (d.length <= max) break;
+    s *= 0.8; // עדיין גדול – מקטינים את המידות
+  }
+  return out;
+}
+/** img: HTMLImageElement טעון. מחזיר { data, thumb, w, h } */
+export function encodePhoto(img) {
+  const full = encodeJpeg(img, PHOTO_FULL), th = encodeJpeg(img, PHOTO_THUMB);
+  return { data: full.data, thumb: th.data, w: full.w, h: full.h };
+}

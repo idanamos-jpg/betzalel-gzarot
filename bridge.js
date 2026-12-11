@@ -4,7 +4,7 @@ import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/12.6.
 import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-auth.js";
 import { getFirestore, doc, getDoc, setDoc, collection, getDocs, query, where } from "https://www.gstatic.com/firebasejs/12.6.0/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
-import { BLDS, ST, PRI, K, DEFZ, DEFT, TKW, PROFILES, SUPER, cleanTitle, isJunkLine, headerCtx, sameTitle } from "./shared.js?v=16";
+import { BLDS, ST, PRI, K, DEFZ, DEFT, TKW, PROFILES, SUPER, cleanTitle, isJunkLine, headerCtx, sameTitle, encodePhoto } from "./shared.js?v=16";
 
 const FBV = "12.6.0", SITE_KEY = "6Lds3z8uAAAAAEzfkbJHk4W-IMXm0P__ubcPpCYg";
 const AI_MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3-flash-preview", "gemini-2.5-flash"];
@@ -98,15 +98,11 @@ ${items.map((x, i) => `${i}) ${x.text ? x.text.replace(/\s+/g, " ") : "(ללא �
   }
   throw last || new Error("AI");
 }
-async function shrink(blob, max = 1280) {
+// גרסה מלאה (1280, עד ~250KB) + thumb (320, עד ~25KB) – כמו באפליקציית הגזרות
+async function shrink(blob) {
   const url = URL.createObjectURL(blob);
-  try {
-    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
-    let w = img.naturalWidth, h = img.naturalHeight, s = Math.min(1, max / Math.max(w, h)); w = Math.round(w * s); h = Math.round(h * s);
-    const c = document.createElement("canvas"); c.width = w; c.height = h; const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, w, h); x.drawImage(img, 0, 0, w, h);
-    let q = 0.72, d = c.toDataURL("image/jpeg", q); while (d.length > 700000 && q > 0.35) { q -= 0.12; d = c.toDataURL("image/jpeg", q); }
-    return { data: d, w, h };
-  } finally { URL.revokeObjectURL(url); }
+  try { return encodePhoto(await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; })); }
+  finally { URL.revokeObjectURL(url); }
 }
 
 /**
@@ -154,7 +150,7 @@ export async function sendToZones({ title = "", items = [], week = "", onProgres
     const dup = !it.blob && W.open.find(o => o.key === key && (!t.sub || !o.sub || o.sub === t.sub) && sameTitle(o.title, t.title));
     if (dup) { skipped.push({ i: it._i, text: t.title, why: "כפולה: " + dup.title }); continue; }
     onProgress(`שומר ${i + 1}/${items.length}…`);
-    if (it.blob) { try { const im = await shrink(it.blob); const pid = uid("p"); await setDoc(doc(db, "gz_photos", pid), { task: t.id, key, data: im.data, w: im.w, h: im.h, at: Date.now(), by: email }); t.photos.push(pid); } catch (e) { console.warn("photo", e); } }
+    if (it.blob) { try { const im = await shrink(it.blob); const pid = uid("p"); await setDoc(doc(db, "gz_photos", pid), { task: t.id, key, data: im.data, thumb: im.thumb, w: im.w, h: im.h, at: Date.now(), by: email }); t.photos.push(pid); } catch (e) { console.warn("photo", e); } }
     await setDoc(doc(db, "gz_tasks", t.id), t); // תמיד מסמך חדש (מזהה חדש) – הגשר לא מעדכן משימות קיימות, לכן אין דריסה
     W.open.push(t); out.push({ i: it._i, id: t.id, title: t.title, bld: b, zone: z, sub: t.sub, trade: t.trade, owner: t.owner, ai: !!placed.length });
   }
