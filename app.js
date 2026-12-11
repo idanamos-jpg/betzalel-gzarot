@@ -48,9 +48,22 @@ const nameOf = em => (ROSTER.find(r => r.id === em) || {}).name || em || "";
 const toast = m => { const d = document.createElement("div"); d.textContent = m; d.style.cssText = "position:fixed;bottom:84px;inset-inline:16px;margin:auto;max-width:420px;background:#0F172A;color:#fff;padding:10px 14px;border-radius:10px;z-index:20;text-align:center"; document.body.appendChild(d); setTimeout(() => d.remove(), 2400); };
 
 /* ---------- כתיבה ---------- */
-async function put(t) {
-  t.updated = today(); t.key = K(t.bld, t.zone); t.updatedBy = USER.email;
-  try { await setDoc(doc(db, "gz_tasks", t.id), t); } catch (e) { toast("אין הרשאה או אין חיבור – " + (e.code || "")); }
+/* משימה חדשה – setDoc. משימה קיימת – updateDoc רק לשדות שהשתנו מול העותק שממנו התחילה העריכה (base),
+   כדי ששני משתמשים שמשנים שדות שונים באותה משימה לא ידרסו זה את זה. */
+const sameVal = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+function taskDiff(t, base) {
+  const up = {};
+  for (const [k, v] of Object.entries(t)) if (k !== "id" && !k.startsWith("_") && v !== undefined && !sameVal(v, base[k])) up[k] = v;
+  return up;
+}
+async function put(t, base = tasks.find(x => x.id === t.id)) {
+  t.key = K(t.bld, t.zone);
+  try {
+    if (!base) { t.updated = today(); t.updatedBy = USER.email; await setDoc(doc(db, "gz_tasks", t.id), t); return; }
+    const up = taskDiff(t, base); if (!Object.keys(up).length) return;
+    up.updated = today(); up.updatedBy = USER.email;
+    await updateDoc(doc(db, "gz_tasks", t.id), up);
+  } catch (e) { toast((e.code === "not-found" ? "המשימה נמחקה בינתיים" : "אין הרשאה או אין חיבור") + " – " + (e.code || "")); }
 }
 async function del(id) { try { await deleteDoc(doc(db, "gz_tasks", id)); } catch (e) { toast("אין הרשאה למחיקה"); } }
 
@@ -757,8 +770,8 @@ function planDlg(t) {
   <div class="fld"><label>שבוע</label><select id="plW"></select></div><div class="fld"><label>ימי עבודה</label><div class="chips" id="plD"></div></div>
   <div class="act"><button class="pri" id="plS">שמור</button><button id="plC">ביטול</button>${t.week ? '<button id="plR" style="color:var(--red);margin-inline-start:auto">הסר מהלו"ז</button>' : ""}</div>`);
   draw(); $("#plW").onchange = e => { wk = e.target.value; draw(); }; $("#plC").onclick = () => $("#dlg").close();
-  $("#plS").onclick = () => { const days = DS6.map((_, i) => !!document.querySelector(`[data-pld="${i}"]`).checked); if (!days.some(Boolean)) return toast("סמנו לפחות יום אחד"); $("#dlg").close(); put({ ...t, week: wk, days }); toast('שובץ בלו"ז'); };
-  if ($("#plR")) $("#plR").onclick = () => { $("#dlg").close(); put({ ...t, week: "", days: [] }); toast('הוסר מהלו"ז'); };
+  $("#plS").onclick = () => { const days = DS6.map((_, i) => !!document.querySelector(`[data-pld="${i}"]`).checked); if (!days.some(Boolean)) return toast("סמנו לפחות יום אחד"); $("#dlg").close(); put({ ...t, week: wk, days }, t); toast('שובץ בלו"ז'); };
+  if ($("#plR")) $("#plR").onclick = () => { $("#dlg").close(); put({ ...t, week: "", days: [] }, t); toast('הוסר מהלו"ז'); };
 }
 async function writeCk(t, i, patch) {
   const id = ckKey(PL.ws, t.id, i), ex = PL.checks[id], me = USER.email.toLowerCase();
@@ -768,7 +781,7 @@ async function writeCk(t, i, patch) {
   try { await setDoc(doc(db, "gz_checks", id), ex ? patch : { week: PL.ws, tid: t.id, day: i, key: t.key, ...patch }, { merge: true }); }
   catch (e) { toast(e.code === "permission-denied" ? "אין לך הרשאה לדיווח הזה" : "השמירה נכשלה"); }
   // כשכל ימי המשימה דווחו "בוצע" – המשימה נסגרת
-  if (patch.s === "done" && canEdit(t) && isOpen(t)) { const d = planOf(t) || []; if (d.every((v, j) => !v || (j === i ? true : (PL.checks[ckKey(PL.ws, t.id, j)] || {}).s === "done"))) { put({ ...t, status: "הושלם", closedAt: today() }); toast("כל הימים בוצעו – המשימה נסגרה ✓"); } }
+  if (patch.s === "done" && canEdit(t) && isOpen(t)) { const d = planOf(t) || []; if (d.every((v, j) => !v || (j === i ? true : (PL.checks[ckKey(PL.ws, t.id, j)] || {}).s === "done"))) { put({ ...t, status: "הושלם", closedAt: today() }, t); toast("כל הימים בוצעו – המשימה נסגרה ✓"); } }
 }
 function planTasks(b) { return tasks.filter(t => (isCtl() || canSee(t)) && planOf(t) && (!b || t.bld === b)); }
 function prepView() {
@@ -783,7 +796,7 @@ function prepView() {
 function togglePlanDay(t, i) {
   let days = t.week === PL.ws && Array.isArray(t.days) ? [...t.days] : [false, false, false, false, false, false];
   while (days.length < 6) days.push(false); days[i] = !days[i];
-  const any = days.some(Boolean); put({ ...t, week: any ? PL.ws : "", days: any ? days : [] });
+  const any = days.some(Boolean); put({ ...t, week: any ? PL.ws : "", days: any ? days : [] }, t);
 }
 async function carryOver() {
   const prev = addD(PL.ws, -7), me = USER.email.toLowerCase();
@@ -792,7 +805,7 @@ async function carryOver() {
   const moves = L.map(t => ({ t, days: (t.days || []).map((v, i) => v && (ck[ckKey(prev, t.id, i)] || {}).s !== "done") })).filter(x => x.days.some(Boolean));
   if (!moves.length) return toast(`אין משבוע ${dmy(prev)} משימות פתוחות שלא בוצעו`);
   if (!confirm(`להעביר ${moves.length} משימות שלא בוצעו משבוע ${dmy(prev)} לשבוע ${dmy(PL.ws)}, באותם ימים?`)) return;
-  for (const x of moves) await put({ ...x.t, week: PL.ws, days: x.days, notes: (x.t.notes ? x.t.notes + " · " : "") + `הועבר משבוע ${dmy(prev)}` });
+  for (const x of moves) await put({ ...x.t, week: PL.ws, days: x.days, notes: (x.t.notes ? x.t.notes + " · " : "") + `הועבר משבוע ${dmy(prev)}` }, x.t);
   toast(`הועברו ${moves.length} משימות`);
 }
 function planAiDlg() {
@@ -896,7 +909,7 @@ function editDlg(t, preset, fresh, onDone, planInit, onSubmit) {
     const n = { ...t, title, bld: $("#fB").value, zone: $("#fZ").value, sub: $("#fSubW").hidden ? "" : $("#fSub").value, trade: $("#fTr").value, owner: $("#fO").value === "-" ? "" : $("#fO").value, priority: $("#fP").value, status: s, due: $("#fD").value, notes: $("#fN").value.trim() };
     if (s === "הושלם" && t.status !== "הושלם") n.closedAt = today(); if (s !== "הושלם") n.closedAt = ""; if (s === "חסם" && t.status !== "חסם") n.blockedAt = today();
     const dd = DS6.map((_, i) => !!(document.querySelector(`[data-fd="${i}"]`) || {}).checked); if (fw && dd.some(Boolean)) { n.week = fw; n.days = dd; } else { n.week = ""; n.days = []; }
-    $("#dlg").close(); if (onSubmit) onSubmit(n); else { put(n); toast("נשמר"); } if (onDone) onDone(); };
+    $("#dlg").close(); if (onSubmit) onSubmit(n); else { put(n, isNew ? undefined : t); toast("נשמר"); } if (onDone) onDone(); };
 }
 function msgDlg(title, text) {
   openDlg(`<h2>${title}</h2><div class="msg">${esc(text)}</div><div class="act"><button class="or" id="mCopy">העתק הודעה</button><a href="https://wa.me/?text=${encodeURIComponent(text)}" target="_blank" rel="noopener"><button>וואטסאפ</button></a><button id="mClose">סגור</button></div>`);
@@ -989,9 +1002,9 @@ document.addEventListener("click", e => {
   if (d.cphoto) { loadPhoto(d.cphoto); return setTimeout(() => showPhoto(d.cphoto), PHOTOS[d.cphoto] ? 0 : 900); }
   if (d.add) return editDlg(null, d.add);
   if (d.edit) return editDlg(tasks.find(t => t.id === d.edit));
-  if (d.set) { const [id, s] = d.set.split("|"); const t = { ...tasks.find(x => x.id === id), status: s }; t.closedAt = s === "הושלם" ? today() : ""; return put(t); }
-  if (d.block) { put({ ...tasks.find(x => x.id === d.block), status: "חסם", blockedAt: today() }); return toast("⛔ עלה לאמיל"); }
-  if (d.focus) { const t = tasks.find(x => x.id === d.focus); return put({ ...t, focus: !t.focus }); }
+  if (d.set) { const [id, s] = d.set.split("|"), b = tasks.find(x => x.id === id); const t = { ...b, status: s }; t.closedAt = s === "הושלם" ? today() : ""; return put(t, b); }
+  if (d.block) { const b = tasks.find(x => x.id === d.block); put({ ...b, status: "חסם", blockedAt: today() }, b); return toast("⛔ עלה לאמיל"); }
+  if (d.focus) { const t = tasks.find(x => x.id === d.focus); return put({ ...t, focus: !t.focus }, t); }
   if (d.ctl) { const r = ROSTER.find(x => x.id === d.ctl); return (async () => { for (const x of samePerson(d.ctl)) await updateDoc(doc(db, "gz_roster", x.id), { ctl: !r.ctl }).catch(() => toast("אין הרשאה")); })(); }
   if (d.uedit) return userDlg(d.uedit);
   if (d.unassign) { if (T.dataset.sure) return deleteDoc(doc(db, "gz_roster", d.unassign)).catch(() => toast("אין הרשאה")); T.dataset.sure = 1; T.textContent = "לחצו שוב לאישור"; }

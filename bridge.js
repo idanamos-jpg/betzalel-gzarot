@@ -155,7 +155,7 @@ export async function sendToZones({ title = "", items = [], week = "", onProgres
     if (dup) { skipped.push({ i: it._i, text: t.title, why: "כפולה: " + dup.title }); continue; }
     onProgress(`שומר ${i + 1}/${items.length}…`);
     if (it.blob) { try { const im = await shrink(it.blob); const pid = uid("p"); await setDoc(doc(db, "gz_photos", pid), { task: t.id, key, data: im.data, w: im.w, h: im.h, at: Date.now(), by: email }); t.photos.push(pid); } catch (e) { console.warn("photo", e); } }
-    await setDoc(doc(db, "gz_tasks", t.id), t);
+    await setDoc(doc(db, "gz_tasks", t.id), t); // תמיד מסמך חדש (מזהה חדש) – הגשר לא מעדכן משימות קיימות, לכן אין דריסה
     W.open.push(t); out.push({ i: it._i, id: t.id, title: t.title, bld: b, zone: z, sub: t.sub, trade: t.trade, owner: t.owner, ai: !!placed.length });
   }
   out.skipped = skipped;
