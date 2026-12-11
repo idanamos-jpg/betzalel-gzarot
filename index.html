@@ -152,6 +152,29 @@ body.chat-on{overflow:hidden}body.chat-on .bar{display:none}
 .lzt td.edc{cursor:pointer}.lzt td.edc:hover{outline:2px solid #A5B4FC;outline-offset:-2px}
 @media(max-width:600px){.row2{grid-template-columns:1fr}.zone{grid-template-columns:minmax(0,1fr) auto auto}.zone .b{grid-column:1/-1;grid-row:2}}
 @media(prefers-reduced-motion:no-preference){.task{animation:in .25s ease both}@keyframes in{from{opacity:0;transform:translateY(6px)}}}
+
+/* הדפסה וייצוא */
+#printArea{display:none}
+@media print{
+  body>*:not(#printArea){display:none!important}
+  body{background:#fff!important;padding:0!important}
+  #printArea{display:block;font:10pt Arial,"Segoe UI",sans-serif;color:#000}
+  #printArea .pa-h{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;border-bottom:2px solid #0E7C86;margin:0 0 6px;padding-bottom:4px}
+  #printArea h1{font-size:15pt;margin:0}
+  #printArea .pa-m{margin-inline-start:auto;font-size:8.5pt;color:#555}
+  #printArea table{width:100%;border-collapse:collapse;table-layout:auto}
+  #printArea thead{display:table-header-group}
+  #printArea tr{break-inside:avoid}
+  #printArea th{background:#0E7C86!important;color:#fff!important;font-weight:700;padding:4px;border:1px solid #94A3B8;font-size:9pt;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #printArea td{padding:3px 4px;border:1px solid #CBD5E1;vertical-align:top}
+  #printArea .pa-g td{background:#F1F5F9!important;font-weight:700;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #printArea .pa-ok{background:#D1FAE5!important}#printArea .pa-wip{background:#FEF3C7!important}#printArea .pa-bad{background:#FEE2E2!important}#printArea .pa-na{background:#E5E7EB!important}#printArea .pa-plan{background:#DBEAFE!important}
+  #printArea td[class^="pa-"]{text-align:center;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #printArea .pa-f{font-size:8pt;color:#666;margin-top:4px}
+}
+.xp-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:9px 0;border-bottom:1px solid var(--line,#E2E8F0)}
+.xp-row b{flex:1 1 100%;font-weight:600}.xp-row small{display:block;color:var(--mut,#64748B);font-weight:400}
+.xp-row button{flex:1;min-height:40px;white-space:nowrap;padding:6px 10px}
 </style>
 </head><body>
 <div class="top"><div class="brand">בצלאל 3 ו-5<small>ניהול גזרות ומשימות</small></div><div class="me" id="me"></div></div>
@@ -186,6 +209,6 @@ body.chat-on{overflow:hidden}body.chat-on .bar{display:none}
 <button data-act="focus"><span>📌</span>מוקד אמיל</button>
 </nav>
 <dialog id="dlg"><div class="dlg" id="dlgb"></div></dialog>
-<script type="module" src="app.js?v=22"></script>
+<script type="module" src="app.js?v=23"></script>
 <script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}))</script>
 </body></html>

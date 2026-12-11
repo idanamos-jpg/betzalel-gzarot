@@ -199,14 +199,14 @@ function aptRow(b) { const p = PROJ[LINKS[b]]; let t = "";
   if (p) { let d = 0, r = 0; for (const x of p.trades || []) { const st = aptStats(p, x); d += st.done; r += st.rel; } t = r ? Math.round(d * 100 / r) + "%" : ""; }
   return `<div class="zone aptz" data-status="${b}"><div><b>📊 סטטוס דירות</b><div class="who">לפי מקצוע · ${LINKS[b] ? "מקושר" : "לא מקושר"}</div></div><div class="n">${t}</div><div class="b"></div></div>`; }
 function vMgr() {
-  const L = tasks; let h = `<h1>תמונת מצב – בצלאל 3 ו-5</h1><p class="sub">${esc(ME.desc)}</p><div class="act"><button class="wa big" data-chat="">💬 הכנסת משימות</button><button class="or big" data-add="3|דירות">＋ טופס משימה</button><button class="big" data-lozp="1">📅 לו"ז השבוע</button></div>` + kpis(L);
+  const L = tasks; let h = `<h1>תמונת מצב – בצלאל 3 ו-5</h1><p class="sub">${esc(ME.desc)}</p><div class="act"><button class="wa big" data-chat="">💬 הכנסת משימות</button><button class="or big" data-add="3|דירות">＋ טופס משימה</button><button class="big" data-lozp="1">📅 לו"ז השבוע</button>${XPB}</div>` + kpis(L);
   if (!L.length) h += `<div class="note">אין עדיין משימות. <button id="seed" class="or" style="margin-inline-start:8px">טען נתוני פתיחה</button></div>`;
   const bl = L.filter(t => t.status === "חסם").sort((a, b) => (a.blockedAt || "").localeCompare(b.blockedAt || ""));
   if (bl.length) h += `<h2>⛔ חסמים – לטיפול אמיל היום</h2>` + bl.map(card).join("");
   h += `<h2>אזורים</h2><div class="board">` + BLDS.map(b => `<div class="bld"><h3>בצלאל ${b}</h3>${aptRow(b)}${[...new Set([...zonesOf(b), ...L.filter(t => t.bld === b).map(t => t.zone)])].map(z => { const zt = L.filter(t => t.key === K(b, z)); const o = zt.filter(isOpen).length, k = zt.filter(t => t.status === "חסם").length; const x = z === 'ספקים ולו"ז' || z === "טופס 4";
     return `<div class="zone ${x ? "x" : ""}" data-zone="${esc(K(b, z))}"><div><b>${esc(z)}</b><div class="who">${esc(ownerFor(b, z))}${zonePct(L, K(b, z)) !== null ? ` · <span class="pct">${zonePct(L, K(b, z))}% הושלם</span>` : ""}</div></div><div class="n">${o}</div><div class="b">${k ? k + " חסמים" : ""}</div><button class="addz" data-add="${esc(K(b, z))}" aria-label="משימה חדשה ב${esc(z)}">＋</button></div>`; }).join("")}</div>`).join("") + `</div>`;
   h += teamBox();
-  if (F.zone) { const [b, z] = F.zone.split("|"); h += `<h2 id="zl">בצלאל ${b} · ${esc(z)}${F.sub ? " · " + esc(subLabel(z, F.sub)) : ""}</h2><div class="act" style="margin:0 0 10px"><button class="wa" data-chat="${esc(F.zone + "|" + F.sub)}">💬 הכנסת משימות</button><button class="or" data-add="${esc(F.zone)}">＋ טופס</button><button data-closezone>סגור</button></div>` + zoneBody(L, F.zone); }
+  if (F.zone) { const [b, z] = F.zone.split("|"); h += `<h2 id="zl">בצלאל ${b} · ${esc(z)}${F.sub ? " · " + esc(subLabel(z, F.sub)) : ""}</h2><div class="act" style="margin:0 0 10px"><button class="wa" data-chat="${esc(F.zone + "|" + F.sub)}">💬 הכנסת משימות</button><button class="or" data-add="${esc(F.zone)}">＋ טופס</button>${XPB}<button data-closezone>סגור</button></div>` + zoneBody(L, F.zone); }
   $("#main").innerHTML = h;
 }
 function vZone(L) {
@@ -218,10 +218,10 @@ function vZone(L) {
   h += `<div class="act" style="margin:6px 0 0">${bs.map(b => `<button data-status="${b}">📊 סטטוס דירות${bs.length > 1 ? " · בצלאל " + b : ""}</button>`).join("")}</div>`;
   h += `<div class="tabs">${ks.map(k => { const [b, z] = k.split("|"); const n = L.filter(t => t.key === k && isOpen(t)).length; return `<button class="${F.zone === k ? "on" : ""}" data-tab="${esc(k)}">${multiB ? "בצלאל " + b + " · " : ""}${esc(z)} (${n})</button>`; }).join("")}</div>`;
   const ZL = zoneTasks(L, F.zone); const [zb, zz] = F.zone.split("|");
-  h += `<div class="act" style="margin:0 0 12px">${F.view ? "" : `<button class="wa big" data-chat="${esc(F.zone + "|" + F.sub)}">💬 הכנסת משימות${F.sub ? " · " + esc(subLabel(zz, F.sub)) : ""}</button><button class="big" data-lozp="1">📅 לו"ז</button><button class="or big" data-add="${esc(F.zone)}">＋ משימה חדשה ב${esc(F.sub ? subLabel(zz, F.sub) : zz || "")}</button>`}</div>` + zoneBody(L, F.zone);
+  h += `<div class="act" style="margin:0 0 12px">${F.view ? "" : `<button class="wa big" data-chat="${esc(F.zone + "|" + F.sub)}">💬 הכנסת משימות${F.sub ? " · " + esc(subLabel(zz, F.sub)) : ""}</button><button class="big" data-lozp="1">📅 לו"ז</button><button class="or big" data-add="${esc(F.zone)}">＋ משימה חדשה ב${esc(F.sub ? subLabel(zz, F.sub) : zz || "")}</button>`}${XPB}</div>` + zoneBody(L, F.zone);
   $("#main").innerHTML = h;
 }
-function vList(title, L, emptyMsg) { $("#main").innerHTML = `<h1>${title}</h1><div class="act" style="margin:4px 0 14px"><button data-panelclose>חזרה</button></div>` + (L.sort((a, b) => rank(a) - rank(b)).map(card).join("") || `<div class="empty">${emptyMsg}</div>`); }
+function vList(title, L, emptyMsg) { $("#main").innerHTML = `<h1>${title}</h1><div class="act" style="margin:4px 0 14px"><button data-panelclose>חזרה</button>${XPB}</div>` + (L.sort((a, b) => rank(a) - rank(b)).map(card).join("") || `<div class="empty">${emptyMsg}</div>`); }
 function card(t) {
   const si = ST.indexOf(t.status), ed = canEdit(t), mgr = isMgr(); const late = t.due && isOpen(t) && t.due < today();
   return `<div class="task ${t.status === "חסם" ? "blk" : ""} ${t.status === "הושלם" ? "done" : ""}"><div class="head"><div><div class="t">${t.focus ? '<span class="star">📌 </span>' : ""}${esc(t.title)}</div>
@@ -276,7 +276,7 @@ const samePerson = em => { const r = ROSTER.find(x => x.id === em); return r ? R
 async function setZones(b, list) { try { await setDoc(doc(db, "gz_meta", "main"), { zones: { [b]: list } }, { merge: true }); } catch (e) { toast("אין הרשאה"); } }
 const zlist = b => (STRUCT[b] && STRUCT[b].length) ? STRUCT[b].map(z => ({ n: z.n, subs: z.subs || [] })) : DEFZ[b].map(n => ({ n, subs: [] }));
 function vZones() {
-  let h = `<h1>גזרות ואחראים</h1><div class="act" style="margin:4px 0 14px"><button data-panelclose>חזרה</button></div>
+  let h = `<h1>גזרות ואחראים</h1><div class="act" style="margin:4px 0 14px"><button data-panelclose>חזרה</button>${XPB}</div>
   <h2>מקצועות</h2><div class="note">רשימת המקצועות שמהם נבנה סטטוס כל אזור. הבינה המלאכותית משייכת כל משימה למקצוע מהרשימה.</div>
   <div class="fld"><textarea id="trL" style="min-height:70px">${esc(tradesList().join(", "))}</textarea></div><div class="act"><button data-trsave="1">שמור מקצועות</button></div>
   <h2>גזרות</h2><div class="note">כאן מוסיפים גזרות ותתי-גזרות ומשייכים אחראים. אחראי רואה ועורך רק את הגזרות שלו. בגזרת "דירות" תתי-הגזרות הן הדירות עצמן, והן נמשכות אוטומטית מסטטוס דירות.</div>`;
@@ -310,7 +310,7 @@ async function setAptCell(b, tid, a) {
 }
 /* ---------- מסך משתמשים (מנהלים) ---------- */
 function vAdmin() {
-  let h = `<h1>משתמשים והרשאות</h1><div class="act" style="margin:4px 0 14px"><button data-panelclose>חזרה</button></div>
+  let h = `<h1>משתמשים והרשאות</h1><div class="act" style="margin:4px 0 14px"><button data-panelclose>חזרה</button>${XPB}</div>
   <div class="note">מוסיפים עובד לפי האימייל שלו ושולחים לו את הקישור. הוא נכנס עם Google או עם קישור למייל – באותו אימייל. אין סיסמאות. לחיצה על "✏️ הרשאות" ליד כל משתמש פותחת: תפקיד, גזרות, בקר לו"ז והרשאה בסטטוס דירות.</div>
   <div class="row2"><div class="fld"><label>אימייל</label><input id="aE" type="email" dir="ltr" placeholder="roi@example.com"></div><div class="fld"><label>תבנית (לא חובה)</label><select id="aP"><option value="">— משתמש חדש —</option>${Object.entries(PROFILES).map(([k, p]) => `<option value="${k}">${esc(p.name)} – ${esc(p.title)}</option>`).join("")}</select></div></div>
   <div class="act"><button class="pri" id="aAdd">＋ הוסף משתמש</button></div>
@@ -385,7 +385,7 @@ function aptCanEdit(p, t) { if (F.view) return false; const r = aptRole(p); if (
 function aptStats(p, t) { const A = aptsOf(p); let done = 0, wip = 0, rel = 0; for (const a of A) { const v = cellOf(p, t.id, a).s; if (v === 3) continue; rel++; if (v === 2) done++; else if (v === 1) wip++; } return { done, wip, rel }; }
 function vStatus(b) {
   const pid = LINKS[b], p = pid && PROJ[pid];
-  let h = `<h1>סטטוס דירות · בצלאל ${b}</h1><div class="act" style="margin:4px 0 12px"><button data-panelclose>חזרה</button>${BLDS.filter(x => x !== b && LINKS[x]).map(x => `<button data-status="${x}">בצלאל ${x}</button>`).join("")}</div>`;
+  let h = `<h1>סטטוס דירות · בצלאל ${b}</h1><div class="act" style="margin:4px 0 12px"><button data-panelclose>חזרה</button>${BLDS.filter(x => x !== b && LINKS[x]).map(x => `<button data-status="${x}">בצלאל ${x}</button>`).join("")}${XPB}</div>`;
   if (!pid) { $("#main").innerHTML = h + `<div class="note">הבניין עוד לא קושר לפרויקט ב"סטטוס דירות". ${ME && ME.role === "mgr" ? 'קשרו אותו במסך "משתמשים".' : "בקשו מעידן לקשר."}</div>`; return; }
   if (PERR[pid]) { $("#main").innerHTML = h + `<div class="note">אין לכם הרשאה לפרויקט הזה ב"סטטוס דירות". ${ME && ME.role === "mgr" ? 'במסך "משתמשים" לחצו "סנכרון הרשאות".' : "בקשו מעידן לסנכרן הרשאות."}</div>`; return; }
   if (!p) { $("#main").innerHTML = h + `<div class="empty">טוען…</div>`; return; }
@@ -905,7 +905,7 @@ function planShare() {
 function vPlan() {
   const bs = isMgr() || isCtl() ? BLDS : [...new Set(vkeys().map(k => k.split("|")[0]))]; if (!bs.includes(PL.b)) PL.b = bs[0] || "3";
   const ti = PL.ws === weekOfD(new Date()) ? todayIdx() : -1; if (PL.day < 0 || PL.day > 5) PL.day = ti >= 0 ? ti : 0;
-  let h = `<h1>📅 לו"ז שבועי</h1><div class="act" style="margin:4px 0 10px"><button data-panelclose>חזרה</button>${bs.length > 1 ? bs.map(x => `<button class="${x === PL.b ? "pri" : ""}" data-plb="${x}">בצלאל ${x}</button>`).join("") : ""}<button id="bellBtn">🔔 התראת בוקר</button></div>
+  let h = `<h1>📅 לו"ז שבועי</h1><div class="act" style="margin:4px 0 10px"><button data-panelclose>חזרה</button>${bs.length > 1 ? bs.map(x => `<button class="${x === PL.b ? "pri" : ""}" data-plb="${x}">בצלאל ${x}</button>`).join("") : ""}<button id="bellBtn">🔔 התראת בוקר</button>${XPB}</div>
   <div class="act" style="margin:0 0 10px;align-items:center"><button data-plw="-7">◀</button><b>שבוע ${dmy(PL.ws)}–${dmy(addD(PL.ws, 5))}</b><button data-plw="7">▶</button>${PL.ws !== weekOfD(new Date()) ? '<button data-plw="0">השבוע</button>' : ""}</div>
   <div class="tabs mode"><button class="${PL.view === "today" ? "on" : ""}" data-plv="today">📋 דיווח יומי</button><button class="${PL.view === "week" ? "on" : ""}" data-plv="week">🗓️ טבלה שבועית</button><button class="${PL.view === "prep" ? "on" : ""}" data-plv="prep">🧩 הכנת לו"ז</button></div>`;
   const canPlan = !F.view && (ME.role === "mgr" || (ME.keys || []).some(k => k.startsWith(PL.b + "|")));
@@ -945,6 +945,137 @@ async function enableBell() {
   } catch (e) { console.warn(e); toast("לא הצלחתי להפעיל התראות (" + (e.code || e.message) + ")"); }
 }
 /* ---------- דיאלוגים ---------- */
+/* ================= הדפסה וייצוא ================= */
+const fdate = s => s ? s.slice(8, 10) + "." + s.slice(5, 7) + "." + s.slice(0, 4) : "";
+const nowTxt = () => { const d = new Date(); return fdate(isoD(d)) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+const ST_FILL = { "בטיפול": "wip", "חסם": "bad", "הושלם": "ok" };
+const TASK_HEAD = ["בניין", "גזרה", "דירה / תת-גזרה", "משימה", "מקצוע", "אחראי", "סטטוס", "עדיפות", "יעד", "מוקד", "נוצרה", "עודכנה", "חסם מ-", "הושלמה", 'לו"ז', "הערות", "תמונות"];
+const planTxt = t => { const d = Array.isArray(t.days) ? t.days.map((v, i) => v ? DS6[i] : "").filter(Boolean) : []; return t.week && d.length ? `שבוע ${dmy(t.week)}: ${d.join(" ")}` : ""; };
+const byPlace = (a, b) => String(a.bld).localeCompare(String(b.bld)) || String(a.zone).localeCompare(String(b.zone), "he") || String(a.sub || "").localeCompare(String(b.sub || ""), "he", { numeric: true }) || rank(a) - rank(b);
+function taskSheet(name, title, L, sub = "") {
+  L = L.slice().sort(byPlace);
+  return { name, title, sub: sub || `${L.length} משימות`, head: TASK_HEAD, printCols: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15], wide: 3, widths: [9, 14, 12, 46, 14, 14, 10, 9, 11, 6, 11, 11, 11, 11, 18, 40, 7],
+    rows: L.map(t => ["בצלאל " + t.bld, t.zone, subLabel(t.zone, t.sub), t.title, t.trade || "", nameOf(t.owner), t.status, t.priority || "", fdate(t.due), t.focus ? "📌" : "", fdate(t.created), fdate(t.updated), t.status === "חסם" ? fdate(t.blockedAt) : "", t.status === "הושלם" ? fdate(t.closedAt) : "", planTxt(t), t.notes || "", (t.photos || []).length || ""]),
+    fills: L.map(t => { const f = Array(TASK_HEAD.length).fill(null); f[6] = ST_FILL[t.status] || null; if (t.due && isOpen(t) && t.due < today()) f[8] = "bad"; return f; }) };
+}
+function zoneSummarySheet(keys) {
+  const rows = [], fills = [];
+  for (const b of BLDS) for (const z of [...new Set([...zonesOf(b), ...tasks.filter(t => t.bld === b).map(t => t.zone)])]) {
+    const k = K(b, z); if (keys && !keys.includes(k)) continue;
+    const L = tasks.filter(t => t.key === k), c = s => L.filter(t => t.status === s).length, done = c("הושלם");
+    rows.push(["בצלאל " + b, z, ownerFor(b, z), L.length, c("פתוח"), c("בטיפול"), c("חסם"), done, L.length ? Math.round(done / L.length * 100) + "%" : ""]);
+    fills.push([null, null, null, null, null, null, c("חסם") ? "bad" : null, null, null]);
+  }
+  return { name: "סיכום אזורים", title: "סיכום לפי אזור", sub: "בצלאל 3 ו-5", head: ["בניין", "גזרה", "אחראים", 'סה"כ', "פתוחות", "בטיפול", "חסמים", "הושלמו", "% הושלם"], rows, fills };
+}
+function teamSheet() {
+  const rows = Object.entries(PROFILES).map(([k, p]) => { const rs = ROSTER.filter(r => r.profile === k), keys = [...new Set(rs.flatMap(r => r.keys || []))];
+    const mine = tasks.filter(t => rs.some(r => r.id === t.owner));
+    return [p.name, p.title || "", p.role === "mgr" ? "כל הגזרות" : keys.map(kLab).join(" · "), rs.map(r => r.id).join(", ") || "לא שויך אימייל", mine.filter(isOpen).length, mine.filter(t => t.status === "חסם").length, mine.filter(t => !isOpen(t)).length]; });
+  return { name: "צוות", title: "הצוות ומשימות לכל אחד", head: ["שם", "תפקיד", "גזרות", "אימייל", "פתוחות", "חסמים", "הושלמו"], rows };
+}
+function zoneMatrixSheet(key) {
+  const [b, z] = key.split("|"), ZT = tasks.filter(t => t.key === key), order = tradesList();
+  const cols = [...new Set(ZT.map(t => t.trade || ""))].sort((a, c) => (a === "" ? 999 : order.indexOf(a) < 0 ? 500 : order.indexOf(a)) - (c === "" ? 999 : order.indexOf(c) < 0 ? 500 : order.indexOf(c)));
+  const subs = subsOf(b, z), rowsK = [...(ZT.some(t => !t.sub || !subs.includes(t.sub)) ? [""] : []), ...subs], FL = [null, "wip", "bad", "ok"];
+  const rows = [], fills = [];
+  for (const r of rowsK) { const inRow = t => r === "" ? (!t.sub || !subs.includes(t.sub)) : t.sub === r; const fr = [null];
+    rows.push([r === "" ? "כללי" : subLabel(z, r), ...cols.map(c => { const x = ZT.filter(t => inRow(t) && (t.trade || "") === c), st = tState(x), o = x.filter(isOpen).length;
+      fr.push(st < 0 ? null : FL[st]); return st < 0 ? "" : st === 3 ? `✓ ${x.length}/${x.length}` : `${o} פתוחות · ${TS_LBL[st]}`; })]); fills.push(fr); }
+  return { name: "סטטוס " + z, title: `סטטוס האזור · בצלאל ${b} · ${z}`, sub: "לפי מקצוע", head: [isApt(z) ? "דירה" : "תת-גזרה", ...cols.map(c => c || "ללא מקצוע")], rows, fills };
+}
+function aptSheets(b) {
+  const p = PROJ[LINKS[b]]; if (!p) return [];
+  const T = p.trades || [], FL = [null, "wip", "ok", "na"], rows = [], fills = [], groups = new Set();
+  for (const f of p.floors || []) { if (!f.apts.length) continue; groups.add(rows.length); rows.push([f.label]); fills.push(null);
+    for (const a of f.apts) { rows.push([a.n, ...T.map(x => ST_APT[cellOf(p, x.id, a.n).s]), (aptPct(b, a.n) || []).join("/")]); fills.push([null, ...T.map(x => FL[cellOf(p, x.id, a.n).s]), null]); } }
+  const sum = T.map(x => { const s = aptStats(p, x); return [x.name, s.done, s.wip, s.rel - s.done - s.wip, s.rel, s.rel ? Math.round(s.done / s.rel * 100) + "%" : ""]; });
+  return [{ name: `סטטוס דירות ${b}`, title: `סטטוס דירות · בצלאל ${b}`, sub: "דירה × מקצוע", head: ["דירה", ...T.map(x => x.name), "הושלם/רלוונטי"], rows, fills, groups },
+    { name: `סיכום מקצועות ${b}`, title: `סיכום מקצועות · בצלאל ${b}`, head: ["מקצוע", "הושלם", "בביצוע", "לא התחיל", "רלוונטי", "% הושלם"], rows: sum }];
+}
+function planWeekSheet(b) {
+  const L = planTasks(b), groups = new Set(), rows = [], fills = [], FL = { done: "ok", partial: "wip", not: "bad" };
+  const by = {}; for (const t of L) (by[t.trade || "ללא מקצוע"] = by[t.trade || "ללא מקצוע"] || []).push(t);
+  for (const [g, ts] of Object.entries(by)) { groups.add(rows.length); rows.push([g]); fills.push(null);
+    for (const t of ts.sort(byPlace)) { const fr = [null, null, null];
+      rows.push([t.title, `${t.zone}${t.sub ? " · " + subLabel(t.zone, t.sub) : ""}`, nameOf(t.owner), ...DS6.map((_, i) => { if (!t.days[i]) { fr.push(null); return ""; } const k = ckOf(t, i); fr.push(k.s ? FL[k.s] : "plan");
+        return (k.s ? RS[k.s][1] : "מתוכנן") + (k.v ? " · " + RV[k.v][1] : "") + (k.note ? "\n" + k.note : ""); })]); fills.push(fr); } }
+  return { name: `לוז ${b} ${dmy(PL.ws)}`, title: `לו"ז שבועי · בצלאל ${b}`, sub: `שבוע ${fdate(PL.ws)}–${fdate(addD(PL.ws, 5))}`, head: ["משימה", "גזרה", "אחראי", ...DS6.map((d, i) => `${d} ${dmy(addD(PL.ws, i))}`)], rows, fills, groups, wide: 0, widths: [40, 18, 13, 14, 14, 14, 14, 14, 14] };
+}
+function planDaySheet(b, i) {
+  const D = planTasks(b).filter(t => t.days[i]).sort(byPlace);
+  return { name: `דיווח ${DN6[i]} ${dmy(addD(PL.ws, i))}`, title: `דיווח יומי · בצלאל ${b} · יום ${DN6[i]} ${fdate(addD(PL.ws, i))}`, head: ["משימה", "גזרה", "דירה / תת-גזרה", "מקצוע", "אחראי", "דיווח", "הערה", "דיווח ע״י", "אימות בקר", "הערת אימות"],
+    rows: D.map(t => { const k = ckOf(t, i); return [t.title, t.zone, subLabel(t.zone, t.sub), t.trade || "", nameOf(t.owner), k.s ? RS[k.s][1] : "טרם דווח", k.note || "", k.by ? nameOf(k.by) : "", k.v ? RV[k.v][1] : "", k.vnote || ""]; }),
+    fills: D.map(t => { const k = ckOf(t, i), f = Array(10).fill(null); f[5] = k.s === "done" ? "ok" : k.s === "partial" ? "wip" : k.s === "not" ? "bad" : null; f[8] = k.v === "ok" ? "ok" : k.v === "bad" ? "bad" : null; return f; }) };
+}
+function zonesSheet() {
+  const people = ROSTER.filter(r => r.role !== "mgr"), rows = [];
+  for (const b of BLDS) for (const z of zlist(b)) { const k = K(b, z.n), own = people.filter(r => (r.keys || []).includes(k));
+    rows.push(["בצלאל " + b, z.n, own.map(r => r.name).join(", ") || "⚠️ אין אחראי", own.map(r => r.id).join(", "), isApt(z.n) ? `${aptList(b).length} דירות` : z.subs.join(", "), tasks.filter(t => t.key === k).length]); }
+  return { name: "גזרות ואחראים", title: "גזרות ואחראים", head: ["בניין", "גזרה", "אחראים", "אימייל", "תתי-גזרות", "משימות"], rows };
+}
+const tradesSheet = () => ({ name: "מקצועות", title: "רשימת המקצועות", head: ["#", "מקצוע", "משימות פתוחות"], rows: tradesList().map((t, i) => [i + 1, t, tasks.filter(x => isOpen(x) && x.trade === t).length]) });
+function usersSheet() {
+  const L = ROSTER.slice().sort((a, b) => (a.role === "mgr" ? 0 : 1) - (b.role === "mgr" ? 0 : 1) || (a.name || "").localeCompare(b.name || "", "he"));
+  return { name: "משתמשים", title: "משתמשים והרשאות", sub: `${L.length} משתמשים`, head: ["שם", "אימייל", "תפקיד", "תיאור", 'בקר לו"ז', "גזרות", "סטטוס דירות"],
+    rows: L.map(r => [r.name || "", r.id, r.role === "mgr" ? "מנהל" : "אחראי גזרה", r.title || "", r.ctl ? "כן" : "", r.role === "mgr" ? "כל הגזרות" : (r.keys || []).map(kLab).join(" · "),
+      BLDS.map(b => { const p = LINKS[b] && PROJ[LINKS[b]], x = p && (p.roles || {})[r.id]; return p ? `ב${b}: ${x ? APR[x.role] || x.role : "ללא"}` : ""; }).filter(Boolean).join(" · ")]) };
+}
+// מה אפשר לייצא מהמסך הנוכחי
+function xpSets() {
+  const S = [], add = (label, fn, hint = "") => S.push({ label, fn, hint }), mine = tasks.filter(canSee), P = F.panel, mgr = isMgr();
+  if (P === "blocks") add("חסמים פתוחים", () => [taskSheet("חסמים", "חסמים פתוחים", mine.filter(t => t.status === "חסם"))]);
+  else if (P === "focus") add("משימות מוקד", () => [taskSheet("מוקד", "משימות המוקד", mine.filter(t => t.focus && isOpen(t)))]);
+  else if (P === "loz") {
+    add(`לו"ז שבועי – בצלאל ${PL.b}`, () => [planWeekSheet(PL.b)], `שבוע ${dmy(PL.ws)}, כולל דיווחים ואימות`);
+    if (PL.day >= 0) add(`דיווח יומי – יום ${DN6[PL.day]}`, () => [planDaySheet(PL.b, PL.day)]);
+    add(`דיווח לכל ימי השבוע`, () => { const A = DS6.map((_, i) => planDaySheet(PL.b, i)), L = A.filter(s => s.rows.length); return L.length ? L : A.slice(0, 1); }, "גיליון לכל יום");
+    add(`כל המשימות בלו"ז השבוע`, () => [taskSheet("משימות בלוז", `משימות בלו"ז · בצלאל ${PL.b}`, planTasks(PL.b), `שבוע ${dmy(PL.ws)}`)]);
+  } else if (P.startsWith("apt")) { const b = P.slice(3); if (PROJ[LINKS[b]]) { add(`סטטוס דירות – בצלאל ${b}`, () => [aptSheets(b)[0]], "דירה × מקצוע, צבעים לפי סטטוס"); add("סיכום לפי מקצוע", () => [aptSheets(b)[1]]); } }
+  else if (P === "zones") { add("גזרות ואחראים", () => [zonesSheet()]); add("רשימת מקצועות", () => [tradesSheet()]); }
+  else if (P === "admin") add("משתמשים והרשאות", () => [usersSheet()]);
+  else {
+    if (F.zone) { const [b, z] = F.zone.split("|"), zl = `בצלאל ${b} · ${z}${F.sub ? " · " + subLabel(z, F.sub) : ""}${F.tr ? " · " + F.tr : ""}`;
+      add(`משימות – ${zl}`, () => [taskSheet(z, `משימות · ${zl}`, zoneTasks(mine, F.zone))], F.sub || F.tr ? "לפי הסינון שבחרתם" : "");
+      add(`סטטוס האזור – ${z}`, () => [zoneMatrixSheet(F.zone)], "תת-גזרה × מקצוע"); }
+    add(mgr ? "כל המשימות הפתוחות" : "כל המשימות הפתוחות שלי", () => [taskSheet("פתוחות", "משימות פתוחות", mine.filter(isOpen))]);
+    add(mgr ? "כל המשימות (כולל שהושלמו)" : "כל המשימות שלי (כולל שהושלמו)", () => [taskSheet("כל המשימות", "כל המשימות", mine)]);
+    add("חסמים פתוחים", () => [taskSheet("חסמים", "חסמים פתוחים", mine.filter(t => t.status === "חסם"))]);
+    add("משימות מוקד", () => [taskSheet("מוקד", "משימות המוקד", mine.filter(t => t.focus && isOpen(t)))]);
+    add("משימות באיחור", () => [taskSheet("באיחור", "משימות שעבר להן היעד", mine.filter(t => isOpen(t) && t.due && t.due < today()))]);
+    add("סיכום לפי אזור", () => [zoneSummarySheet(mgr ? null : vkeys())]);
+    if (mgr) add("הצוות", () => [teamSheet()]);
+  }
+  return S;
+}
+// חוברת מלאה – כל נתון שיש לך הרשאה אליו, גיליון לכל אחד
+function allSheets() {
+  const mgr = isMgr(), mine = tasks.filter(canSee), bs = mgr || isCtl() ? BLDS : [...new Set(vkeys().map(k => k.split("|")[0]))];
+  const out = [taskSheet("פתוחות", "משימות פתוחות", mine.filter(isOpen)), taskSheet("כל המשימות", "כל המשימות", mine), taskSheet("חסמים", "חסמים פתוחים", mine.filter(t => t.status === "חסם")),
+    taskSheet("מוקד", "משימות המוקד", mine.filter(t => t.focus && isOpen(t))), zoneSummarySheet(mgr ? null : vkeys())];
+  if (mgr) out.push(teamSheet());
+  for (const b of bs) out.push(planWeekSheet(b));
+  for (const b of bs) out.push(...aptSheets(b));
+  if (mgr) out.push(zonesSheet(), tradesSheet(), usersSheet());
+  return out;
+}
+const xpName = label => `גזרות - ${label.replace(/["'׳״]/g, "").replace(/[^\p{L}\p{N} ._-]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 60)} - ${fdate(today())}.xlsx`;
+async function xpExcel(label, sheets) { if (!sheets.length) return toast("אין נתונים לייצוא"); const { xlsx, deliver } = await import("./export.js?v=1"); const r = await deliver(xlsx(sheets), xpName(label)); if (r === "downloaded") toast("הקובץ ירד ✓"); }
+async function xpPrint(sheets) { if (!sheets.length) return toast("אין נתונים להדפסה"); const { printSheets } = await import("./export.js?v=1"); printSheets(sheets, `הופק ע״י ${ME ? ME.name : ""} · ${nowTxt()}`); }
+function xpDlg() {
+  const S = xpSets(), mgr = ME && ME.role === "mgr" && !F.view;
+  openDlg(`<h2>🖨️ הדפסה וייצוא</h2><p class="sub">Excel נפתח באקסל או ב-Google Sheets. בהדפסה אפשר גם לבחור "שמירה כ-PDF".</p>
+    ${S.map((s, i) => `<div class="xp-row"><b>${esc(s.label)}${s.hint ? `<small>${esc(s.hint)}</small>` : ""}</b><button data-xx="${i}">📊 Excel</button><button data-xpr="${i}">🖨️ הדפסה</button></div>`).join("") || '<div class="empty">אין במסך הזה נתונים לייצוא.</div>'}
+    <div class="xp-row"><b>📦 הכל בקובץ Excel אחד<small>${mgr ? 'משימות, חסמים, מוקד, סיכום אזורים, צוות, לו"ז, סטטוס דירות, גזרות, מקצועות ומשתמשים' : 'המשימות שלך, סיכום, לו"ז וסטטוס דירות'} – גיליון לכל נתון</small></b><button class="or" data-xall="1">📊 Excel</button></div>
+    <div class="act"><button id="xpX">סגירה</button></div>`);
+  const run = async (b, f) => { b.disabled = true; try { await f(); } catch (e) { console.error(e); toast("הייצוא נכשל – " + (e.message || e)); } finally { b.disabled = false; } };
+  $("#dlgb").querySelectorAll("[data-xx]").forEach(b => b.onclick = () => run(b, () => { const s = S[+b.dataset.xx]; return xpExcel(s.label, s.fn()); }));
+  $("#dlgb").querySelectorAll("[data-xpr]").forEach(b => b.onclick = () => { const s = S[+b.dataset.xpr]; $("#dlg").close(); run(b, () => xpPrint(s.fn())); });
+  $("#dlgb").querySelector("[data-xall]").onclick = e => run(e.currentTarget, () => xpExcel("דוח מלא", allSheets()));
+  $("#xpX").onclick = () => $("#dlg").close();
+}
+const XPB = `<button data-xp="1">🖨️ הדפסה / ייצוא</button>`;
+
 function openDlg(h) { $("#dlgb").innerHTML = h; $("#dlg").showModal(); }
 function editDlg(t, preset, fresh, onDone, planInit, onSubmit) {
   const isNew = !t || !!fresh; const myKeys = ME.role === "mgr" ? allKeys() : ME.keys;
@@ -1033,6 +1164,7 @@ async function seed() {
 document.addEventListener("click", e => {
   const T = e.target.closest("button,[data-zone],[data-status],[data-cphoto],[data-pc]"); if (!T) return; const d = T.dataset;
   if (T.id === "logout") return signOut(auth);
+  if (d.xp) return xpDlg();
   if (T.id === "admin") { F.panel = "admin"; MYPROJ = null; return render(); }
   if (T.id === "zonesBtn") { F.panel = "zones"; return render(); }
   if (d.znew || d.zsave || d.zdel || d.zrm) return zAct(d, T);
