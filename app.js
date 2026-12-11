@@ -70,8 +70,8 @@ async function del(id) { try { await deleteDoc(doc(db, "gz_tasks", id)); } catch
 /* ---------- מינויים לנתונים ---------- */
 function subscribe() {
   unsub.forEach(u => u()); unsub = [];
-  unsub.push(onSnapshot(collection(db, "gz_roster"), s => { ROSTER = s.docs.map(d => ({ id: d.id, ...d.data() })); ME = ROSTER.find(r => r.id === USER.email.toLowerCase()) || ME; subTasks(); render(); }, e => console.warn(e)));
-  unsub.push(onSnapshot(doc(db, "gz_meta", "main"), s => { const md = s.exists() ? s.data() : {}; LINKS = md.links || {}; STRUCT = md.zones || {}; TRADES = md.trades || null; subApts(); render(); }, e => console.warn(e)));
+  unsub.push(onSnapshot(collection(db, "gz_roster"), s => { ROSTER = s.docs.map(d => ({ id: d.id, ...d.data() })); ME = ROSTER.find(r => r.id === USER.email.toLowerCase()) || ME; subTasks(); liveRender(); }, e => console.warn(e)));
+  unsub.push(onSnapshot(doc(db, "gz_meta", "main"), s => { const md = s.exists() ? s.data() : {}; LINKS = md.links || {}; STRUCT = md.zones || {}; TRADES = md.trades || null; subApts(); liveRender(); }, e => console.warn(e)));
   subTasks(); subPlan();
 }
 let taskUnsub = null, taskSig = "", migrated = false;
@@ -89,7 +89,7 @@ function subTasks() {
   const keys = ME.role === "mgr" || ME.ctl ? null : (ME.keys || []).slice(0, 30); const sig = keys ? keys.join(",") : "*";
   if (sig === taskSig && taskUnsub) return; if (taskUnsub) taskUnsub(); taskSig = sig;
   if (keys && !keys.length) { tasks = []; taskUnsub = () => {}; return; }
-  const onErr = e => toast("שגיאת הרשאות: " + e.code), redraw = () => { if (!$("#dlg").open) render(); };
+  const onErr = e => toast("שגיאת הרשאות: " + e.code), redraw = liveRender;
   if (!keys) { taskUnsub = onSnapshot(collection(db, "gz_tasks"), s => { tasks = s.docs.map(d => ({ ...d.data(), id: d.id })); migrateSubs(); redraw(); }, onErr); return; }
   const parts = {}; // מאזין נפרד לכל גזרה – תואם לכללי האבטחה
   const us = keys.map(k => onSnapshot(query(collection(db, "gz_tasks"), where("key", "==", k)), s => { parts[k] = s.docs.map(d => ({ ...d.data(), id: d.id })); tasks = Object.values(parts).flat(); redraw(); }, onErr));
@@ -110,7 +110,45 @@ function topbar() {
   h += `<a href="../photo-notes/" target="_blank" rel="noopener" class="nlink" title="פתקי שטח עם תמונות – משם מעבירים הכול לגזרות בלחיצה">📝 Notesapp</a><button id="logout" style="min-height:38px">יציאה</button>`;
   $("#me").innerHTML = h;
 }
+/* ---------- רינדור יציב: גלילה, הקלדה ועדכונים של אחרים ---------- */
+let lastSig = null, jumpZone = false, forceY = null, zoneBackY = null, pendingLive = false;
+const SCROLLY = {}; // מקום הגלילה של כל מסך – "חזרה" חוזרת אליו
+const screenSig = () => F.panel + "§" + F.view;
+// שדה בפוקוס או עם טקסט שלא נשמר בתוך #main – לא בונים את המסך מחדש מתחתיו
+function busyInput() {
+  const m = $("#main"), a = document.activeElement;
+  if (a && m.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+  return [...m.querySelectorAll("input,textarea")].some(el => el.type === "checkbox" || el.type === "radio" ? el.checked !== el.defaultChecked : el.value !== el.defaultValue);
+}
+function updBadge(on) {
+  let b = document.getElementById("upd");
+  if (!on) { if (b) b.hidden = true; return; }
+  if (!b) { b = document.createElement("button"); b.id = "upd"; b.type = "button"; b.textContent = "🔄 יש עדכונים – לחיצה לרענון";
+    b.style.cssText = "position:fixed;bottom:calc(env(safe-area-inset-bottom) + 140px);inset-inline:0;margin:0 auto;width:max-content;max-width:90vw;z-index:7;background:var(--tl);color:#fff;border-color:var(--tl);border-radius:999px;box-shadow:0 2px 10px rgba(0,0,0,.2)";
+    b.onclick = e => { e.stopPropagation(); render(); }; document.body.appendChild(b); }
+  b.hidden = false;
+}
+// רינדור שמגיע מעדכון במסד (snapshot): נדחה כשדיאלוג פתוח או כשמקלידים, ושומר את מקום הגלילה
+function liveRender() {
+  if ($("#dlg").open || busyInput()) { pendingLive = true; updBadge(true); return; }
+  render();
+}
+const flushLive = () => setTimeout(() => { if (pendingLive) liveRender(); }, 0);
+$("#dlg").addEventListener("close", flushLive);
+$("#main").addEventListener("focusout", flushLive);
+const markSaved = el => { if (el) { el.defaultValue = el.value; } flushLive(); };
 function render() {
+  const sig = screenSig(), y = window.scrollY;
+  if (lastSig !== null && sig !== lastSig) SCROLLY[lastSig] = y;
+  const target = forceY !== null ? forceY : sig === lastSig ? y : (SCROLLY[sig] || 0);
+  forceY = null; lastSig = sig; pendingLive = false; updBadge(false);
+  renderView();
+  if (F.panel === "chat") return;
+  if (Math.abs(window.scrollY - target) > 1) window.scrollTo(0, target);
+  if (jumpZone) { jumpZone = false; const el = document.getElementById("zl"); // גלילה לגזרה רק כשהמשתמש עצמו פתח אותה
+    if (el) window.scrollTo(0, Math.max(0, el.getBoundingClientRect().top + window.scrollY - ($(".top") ? $(".top").offsetHeight : 0) - 8)); }
+}
+function renderView() {
   topbar(); $("#bar").hidden = !ME;
   if (!configured) return vSetup();
   if (!USER) return vLogin();
@@ -158,7 +196,7 @@ function vMgr() {
     return `<div class="zone ${x ? "x" : ""}" data-zone="${esc(K(b, z))}"><div><b>${esc(z)}</b><div class="who">${esc(ownerFor(b, z))}${zonePct(L, K(b, z)) !== null ? ` · <span class="pct">${zonePct(L, K(b, z))}% הושלם</span>` : ""}</div></div><div class="n">${o}</div><div class="b">${k ? k + " חסמים" : ""}</div><button class="addz" data-add="${esc(K(b, z))}" aria-label="משימה חדשה ב${esc(z)}">＋</button></div>`; }).join("")}</div>`).join("") + `</div>`;
   h += teamBox();
   if (F.zone) { const [b, z] = F.zone.split("|"); h += `<h2 id="zl">בצלאל ${b} · ${esc(z)}${F.sub ? " · " + esc(subLabel(z, F.sub)) : ""}</h2><div class="act" style="margin:0 0 10px"><button class="wa" data-chat="${esc(F.zone + "|" + F.sub)}">💬 הכנסת משימות</button><button class="or" data-add="${esc(F.zone)}">＋ טופס</button><button data-closezone>סגור</button></div>` + zoneBody(L, F.zone); }
-  $("#main").innerHTML = h; if (F.zone) document.getElementById("zl")?.scrollIntoView({ behavior: "smooth" });
+  $("#main").innerHTML = h;
 }
 function vZone(L) {
   const v = viewer(); const ks = v.keys || []; if (!ks.includes(F.zone)) { F.zone = ks[0] || ""; F.sub = ""; }
@@ -247,8 +285,8 @@ function vZones() {
   $("#main").innerHTML = h;
 }
 async function zAct(d, T) {
-  if (d.znew) { const b = d.znew, n = $("#nz" + b).value.trim(); if (!n || n.includes("|")) return toast("שם לא תקין"); const L = zlist(b); if (L.some(z => z.n === n)) return toast("כבר קיימת"); L.push({ n, subs: [] }); await setZones(b, L); return toast("נוספה גזרה"); }
-  if (d.zsave) { const [b, n] = d.zsave.split("|"); const v = document.querySelector(`[data-zsubs="${CSS.escape(d.zsave)}"]`).value; const L = zlist(b); const z = L.find(x => x.n === n); z.subs = [...new Set(v.split(/[,،\n]/).map(x => x.trim()).filter(Boolean))]; await setZones(b, L); return toast("נשמר"); }
+  if (d.znew) { const b = d.znew, n = $("#nz" + b).value.trim(); if (!n || n.includes("|")) return toast("שם לא תקין"); const L = zlist(b); if (L.some(z => z.n === n)) return toast("כבר קיימת"); L.push({ n, subs: [] }); await setZones(b, L); const inp = $("#nz" + b); if (inp) { inp.value = ""; markSaved(inp); } return toast("נוספה גזרה"); }
+  if (d.zsave) { const [b, n] = d.zsave.split("|"); const v = document.querySelector(`[data-zsubs="${CSS.escape(d.zsave)}"]`).value; const L = zlist(b); const z = L.find(x => x.n === n); z.subs = [...new Set(v.split(/[,،\n]/).map(x => x.trim()).filter(Boolean))]; await setZones(b, L); markSaved(document.querySelector(`[data-zsubs="${CSS.escape(d.zsave)}"]`)); return toast("נשמר"); }
   if (d.zdel) { if (!T.dataset.sure) { T.dataset.sure = 1; T.textContent = "לחצו שוב למחיקה"; return; } const [b, n] = d.zdel.split("|"); await setZones(b, zlist(b).filter(z => z.n !== n)); for (const r of ROSTER.filter(r => (r.keys || []).includes(d.zdel))) await updateDoc(doc(db, "gz_roster", r.id), { keys: arrayRemove(d.zdel) }).catch(() => {}); return toast("נמחקה"); }
   if (d.zrm) { const [em, key] = d.zrm.split("§"); try { for (const r of samePerson(em)) await updateDoc(doc(db, "gz_roster", r.id), { keys: arrayRemove(key) }); toast("הוסר"); } catch (e) { toast("אין הרשאה"); } return; }
 }
@@ -325,8 +363,8 @@ function subApts() {
   aptUnsub.forEach(u => u()); aptUnsub = [];
   for (const [b, pid] of Object.entries(LINKS)) {
     if (!pid) continue;
-    aptUnsub.push(onSnapshot(doc(db, "projects", pid), s => { PROJ[pid] = s.exists() ? { id: pid, ...s.data() } : null; delete PERR[pid]; migrateSubs(); render(); }, e => { PERR[pid] = e.code || "error"; render(); }));
-    aptUnsub.push(onSnapshot(collection(db, "projects", pid, "cells"), s => { const n = {}; for (const d of s.docs) { const x = d.data(); if (x && x.pid != null) n[cid(x.pid, x.tid, x.apt)] = x; } CELLS[pid] = n; render(); }, e => { PERR[pid] = e.code || "error"; render(); }));
+    aptUnsub.push(onSnapshot(doc(db, "projects", pid), s => { PROJ[pid] = s.exists() ? { id: pid, ...s.data() } : null; delete PERR[pid]; migrateSubs(); liveRender(); }, e => { PERR[pid] = e.code || "error"; liveRender(); }));
+    aptUnsub.push(onSnapshot(collection(db, "projects", pid, "cells"), s => { const n = {}; for (const d of s.docs) { const x = d.data(); if (x && x.pid != null) n[cid(x.pid, x.tid, x.apt)] = x; } CELLS[pid] = n; liveRender(); }, e => { PERR[pid] = e.code || "error"; liveRender(); }));
   }
 }
 const aptsOf = p => (p.floors || []).flatMap(f => f.apts.map(a => a.n));
@@ -363,7 +401,7 @@ async function setApt(b, a) {
 }
 async function loadMyProjects() {
   try { const s = await getDocs(query(collection(db, "projects"), where("memberEmails", "array-contains", USER.email.toLowerCase()))); MYPROJ = s.docs.map(d => ({ id: d.id, name: d.data().name || d.id })); } catch (e) { MYPROJ = []; toast("לא נטענו פרויקטים: " + (e.code || "")); }
-  if (F.panel === "admin") render();
+  if (F.panel === "admin") liveRender();
 }
 async function syncRoles(quiet) {
   let n = 0;
@@ -750,8 +788,8 @@ const ckKey = (ws, tid, i) => ws + "_" + tid + "_" + i;
 const planOf = (t, ws = PL.ws) => t.week === ws && Array.isArray(t.days) && t.days.some(Boolean) ? t.days : null;
 function subPlan(ws) {
   PL.unsub.forEach(u => u()); PL.unsub = []; PL.ws = ws || PL.ws || weekOfD(new Date()); PL.checks = {};
-  const put1 = (part) => s => { s.docs.forEach(d => PL.checks[d.id] = d.data()); if (part) part.ids = s.docs.map(d => d.id); if (!$("#dlg").open) render(); };
-  if (ME.role === "mgr" || ME.ctl) PL.unsub.push(onSnapshot(query(collection(db, "gz_checks"), where("week", "==", PL.ws)), s => { const n = {}; s.docs.forEach(d => n[d.id] = d.data()); PL.checks = n; if (!$("#dlg").open) render(); }, e => console.warn(e)));
+  const put1 = (part) => s => { s.docs.forEach(d => PL.checks[d.id] = d.data()); if (part) part.ids = s.docs.map(d => d.id); liveRender(); };
+  if (ME.role === "mgr" || ME.ctl) PL.unsub.push(onSnapshot(query(collection(db, "gz_checks"), where("week", "==", PL.ws)), s => { const n = {}; s.docs.forEach(d => n[d.id] = d.data()); PL.checks = n; liveRender(); }, e => console.warn(e)));
   else for (const k of (ME.keys || []).slice(0, 30)) PL.unsub.push(onSnapshot(query(collection(db, "gz_checks"), where("week", "==", PL.ws), where("key", "==", k)), put1(), e => console.warn(e)));
 }
 function ckOf(t, i, ws = PL.ws) { return PL.checks[ckKey(ws, t.id, i)] || {}; }
@@ -968,9 +1006,9 @@ document.addEventListener("click", e => {
   if ("mode" in d) { F.mode = d.mode; return render(); }
   if ("tr" in d) { F.tr = d.tr; return render(); }
   if (d.zcell) { const [r, c] = d.zcell.split("§"); F.sub = r; F.tr = c; F.mode = ""; return render(); }
-  if (d.trsave) { const L = [...new Set($("#trL").value.split(/[,،\n]/).map(x => x.trim()).filter(Boolean))]; return setDoc(doc(db, "gz_meta", "main"), { trades: L }, { merge: true }).then(() => toast("נשמר")).catch(() => toast("אין הרשאה")); }
+  if (d.trsave) { const L = [...new Set($("#trL").value.split(/[,،\n]/).map(x => x.trim()).filter(Boolean))]; return setDoc(doc(db, "gz_meta", "main"), { trades: L }, { merge: true }).then(() => { markSaved($("#trL")); toast("נשמר"); }).catch(() => toast("אין הרשאה")); }
   if (d.aptc) { const [b, tid, a] = d.aptc.split("|"); return setAptCell(b, tid, a); }
-  if (d.gotoapt) { const [b, a] = d.gotoapt.split("|"); F.panel = ""; F.zone = K(b, "דירות"); F.sub = a; return render(); }
+  if (d.gotoapt) { const [b, a] = d.gotoapt.split("|"); F.panel = ""; F.zone = K(b, "דירות"); F.sub = a; jumpZone = true; return render(); }
   if (d.viewas) { F.view = d.viewas; F.zone = ""; F.sub = ""; F.panel = ""; return render(); }
   if (d.status) { F.panel = "apt" + d.status; F.trade = ""; return render(); }
   if ("trade" in d) { F.trade = d.trade; return render(); }
@@ -978,8 +1016,8 @@ document.addEventListener("click", e => {
   if (T.id === "seed") { T.disabled = true; return seed().catch(() => toast("אין הרשאה")); }
   if (d.act) { if (d.act === "morning") msgDlg("☀️ סטטוס בוקר", morning()); else if (d.act === "evening") msgDlg("🌙 סיכום ערב", evening()); else F.panel = F.panel === d.act ? "" : d.act; return render(); }
   if ("panelclose" in d) { F.panel = ""; return render(); }
-  if (d.zone) { F.zone = F.zone === d.zone ? "" : d.zone; F.sub = ""; F.tr = ""; F.mode = ""; return render(); }
-  if ("closezone" in d) { F.zone = ""; return render(); }
+  if (d.zone) { if (F.zone === d.zone) { F.zone = ""; forceY = zoneBackY; } else { if (!F.zone) zoneBackY = window.scrollY; F.zone = d.zone; jumpZone = true; } F.sub = ""; F.tr = ""; F.mode = ""; return render(); }
+  if ("closezone" in d) { F.zone = ""; forceY = zoneBackY; return render(); }
   if (d.tab) { F.zone = d.tab; F.sub = ""; F.tr = ""; F.mode = ""; return render(); }
   if (d.ai) return aiDlg();
   if (d.plan) return planDlg(tasks.find(t => t.id === d.plan));
@@ -996,7 +1034,7 @@ document.addEventListener("click", e => {
   if (d.rep) { const [id, st] = d.rep.split("|"); const t = tasks.find(x => x.id === id); const k = ckOf(t, PL.day); return writeCk(t, PL.day, { s: k.s === st ? "" : st }); }
   if (d.repn) { const t = tasks.find(x => x.id === d.repn); const k = ckOf(t, PL.day); const v = prompt("הערה לדיווח:", k.note || ""); if (v !== null) writeCk(t, PL.day, { note: v.trim() }); return; }
   if (d.ver) { const [id, v] = d.ver.split("|"); const t = tasks.find(x => x.id === id); const k = ckOf(t, PL.day); let vn = k.vnote || ""; if (v === "bad" && k.v !== "bad") { vn = prompt("מה לא תקין?", vn) || ""; } return writeCk(t, PL.day, { v: k.v === v ? "" : v, vnote: vn }); }
-  if (d.gotot) { const t = tasks.find(y => y.id === d.gotot); if (t) { F.panel = ""; F.zone = t.key; F.sub = t.sub || ""; F.mode = ""; F.tr = ""; } return render(); }
+  if (d.gotot) { const t = tasks.find(y => y.id === d.gotot); if (t) { F.panel = ""; F.zone = t.key; F.sub = t.sub || ""; F.mode = ""; F.tr = ""; jumpZone = true; } return render(); }
   if ("chat" in d) { const [b, z, sub] = (d.chat || "").split("|"); return openChat({ b: b || "", z: z || "", sub: sub || "" }); }
   if (d.cundo) return undoPlaced(d.cundo.split(","));
   if (d.cphoto) { loadPhoto(d.cphoto); return setTimeout(() => showPhoto(d.cphoto), PHOTOS[d.cphoto] ? 0 : 900); }
@@ -1010,6 +1048,7 @@ document.addEventListener("click", e => {
   if (d.unassign) { if (T.dataset.sure) return deleteDoc(doc(db, "gz_roster", d.unassign)).catch(() => toast("אין הרשאה")); T.dataset.sure = 1; T.textContent = "לחצו שוב לאישור"; }
 });
 document.addEventListener("change", async e => { const lb = e.target.dataset && e.target.dataset.link;
+  if (e.target.matches && e.target.matches("[data-zadd],[data-link]")) e.target.blur(); // בחירה שמבצעת פעולה מיד – לא "טקסט שלא נשמר"
   const za = e.target.dataset && e.target.dataset.zadd;
   if (za && e.target.value) { try { for (const r of samePerson(e.target.value)) await updateDoc(doc(db, "gz_roster", r.id), { keys: arrayUnion(za) }); toast("האחראי שויך"); syncRoles(true); } catch (x) { toast("אין הרשאה"); } return; }
   if (lb) { try { await setDoc(doc(db, "gz_meta", "main"), { links: { ...LINKS, [lb]: e.target.value } }, { merge: true }); toast("נשמר"); } catch (x) { toast("אין הרשאה"); } return; }
@@ -1034,7 +1073,7 @@ else {
       else if (SUPER.includes(em)) { ME = { id: em, ...PROFILES.idan, profile: "idan" }; setDoc(doc(db, "gz_roster", em), { ...PROFILES.idan, profile: "idan" }).catch(e => console.warn(e)); }
       else ME = null;
       if (ME && !had) { const keep = unsub.shift(); subscribe(); unsub.unshift(keep); }
-      render();
+      had ? liveRender() : render();
     }, e => { console.warn(e); RULES_ERR = e.code === "permission-denied"; render(); }));
   });
 }
