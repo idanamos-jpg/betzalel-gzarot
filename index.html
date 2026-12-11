@@ -153,6 +153,7 @@ body.chat-on{overflow:hidden}body.chat-on .bar{display:none}
 @media(max-width:600px){.row2{grid-template-columns:1fr}.zone{grid-template-columns:minmax(0,1fr) auto auto}.zone .b{grid-column:1/-1;grid-row:2}}
 @media(prefers-reduced-motion:no-preference){.task{animation:in .25s ease both}@keyframes in{from{opacity:0;transform:translateY(6px)}}}
 
+.task .meta.added{font-size:12px;color:#94A3B8;margin-top:2px}
 /* הדפסה וייצוא */
 #printArea{display:none}
 @media print{
@@ -209,6 +210,6 @@ body.chat-on{overflow:hidden}body.chat-on .bar{display:none}
 <button data-act="focus"><span>📌</span>מוקד אמיל</button>
 </nav>
 <dialog id="dlg"><div class="dlg" id="dlgb"></div></dialog>
-<script type="module" src="app.js?v=23"></script>
+<script type="module" src="app.js?v=24"></script>
 <script>if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}))</script>
 </body></html>

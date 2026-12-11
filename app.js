@@ -59,7 +59,7 @@ function taskDiff(t, base) {
 async function put(t, base = tasks.find(x => x.id === t.id)) {
   t.key = K(t.bld, t.zone);
   try {
-    if (!base) { t.updated = today(); t.updatedBy = USER.email; await setDoc(doc(db, "gz_tasks", t.id), t); return; }
+    if (!base) { t.updated = today(); t.updatedBy = USER.email; t.createdBy = t.createdBy || USER.email.toLowerCase(); t.created = t.created || today(); t.at = t.at || Date.now(); await setDoc(doc(db, "gz_tasks", t.id), t); return; }
     const up = taskDiff(t, base); if (!Object.keys(up).length) return;
     up.updated = today(); up.updatedBy = USER.email;
     await updateDoc(doc(db, "gz_tasks", t.id), up);
@@ -222,10 +222,15 @@ function vZone(L) {
   $("#main").innerHTML = h;
 }
 function vList(title, L, emptyMsg) { $("#main").innerHTML = `<h1>${title}</h1><div class="act" style="margin:4px 0 14px"><button data-panelclose>חזרה</button>${XPB}</div>` + (L.sort((a, b) => rank(a) - rank(b)).map(card).join("") || `<div class="empty">${emptyMsg}</div>`); }
+// "נוספה 11.12 · 21:05 · ע״י רועי" – תאריך הוספה ומי הוסיף (במשימות ישנות בלי createdBy – רק התאריך)
+const realAt = t => typeof t.at === "number" && t.at > 1e12 ? t.at : 0;
+const addedTxt = t => { const d = t.created || (realAt(t) ? isoD(new Date(t.at)) : ""); if (!d) return ""; const y = d.slice(0, 4) !== today().slice(0, 4) ? "." + d.slice(2, 4) : "";
+  return `נוספה ${dmy(d)}${y}${realAt(t) ? " · " + hhmm(t.at) : ""}${t.createdBy ? " · ע״י " + nameOf(t.createdBy) : ""}`; };
+const addedLine = t => { const x = addedTxt(t); return x ? `<div class="meta added">➕ ${esc(x)}</div>` : ""; };
 function card(t) {
   const si = ST.indexOf(t.status), ed = canEdit(t), mgr = isMgr(); const late = t.due && isOpen(t) && t.due < today();
   return `<div class="task ${t.status === "חסם" ? "blk" : ""} ${t.status === "הושלם" ? "done" : ""}"><div class="head"><div><div class="t">${t.focus ? '<span class="star">📌 </span>' : ""}${esc(t.title)}</div>
-  <div class="meta">בצלאל ${esc(t.bld)} · ${esc(t.zone)}${t.sub ? " · <b>" + esc(subLabel(t.zone, t.sub)) + "</b>" : ""}${t.trade ? ` · <span class="trd">${esc(t.trade)}</span>` : ""} · ${esc(nameOf(t.owner))} · עדיפות ${esc(t.priority)}${t.due ? ` · <span style="${late ? "color:var(--red);font-weight:800" : ""}">יעד ${dmy(t.due)}</span>` : ""}${t.status === "חסם" && t.blockedAt ? ` · חסם מ-${dmy(t.blockedAt)}` : ""}</div>${t.notes ? `<div class="meta">${esc(t.notes)}</div>` : ""}</div><span class="st s${si}">${esc(t.status)}</span></div><div class="badges">${t.photos && t.photos.length ? `<button class="phb" data-cphoto="${esc(t.photos[0])}">📷 ${t.photos.length}</button>` : ""}${planBadge(t)}</div>
+  <div class="meta">בצלאל ${esc(t.bld)} · ${esc(t.zone)}${t.sub ? " · <b>" + esc(subLabel(t.zone, t.sub)) + "</b>" : ""}${t.trade ? ` · <span class="trd">${esc(t.trade)}</span>` : ""} · ${esc(nameOf(t.owner))} · עדיפות ${esc(t.priority)}${t.due ? ` · <span style="${late ? "color:var(--red);font-weight:800" : ""}">יעד ${dmy(t.due)}</span>` : ""}${t.status === "חסם" && t.blockedAt ? ` · חסם מ-${dmy(t.blockedAt)}` : ""}</div>${t.notes ? `<div class="meta">${esc(t.notes)}</div>` : ""}${addedLine(t)}</div><span class="st s${si}">${esc(t.status)}</span></div><div class="badges">${t.photos && t.photos.length ? `<button class="phb" data-cphoto="${esc(t.photos[0])}">📷 ${t.photos.length}</button>` : ""}${planBadge(t)}</div>
   ${ed ? `<div class="acts">${t.status !== "בטיפול" && t.status !== "הושלם" ? `<button data-set="${t.id}|בטיפול">בטיפול</button>` : ""}${t.status !== "הושלם" ? `<button data-set="${t.id}|הושלם">✓ הושלם</button>` : `<button data-set="${t.id}|פתוח">פתח מחדש</button>`}${t.status !== "חסם" && t.status !== "הושלם" ? `<button data-block="${t.id}" style="color:var(--red)">⛔ חסם לאמיל</button>` : ""}${mgr ? `<button data-focus="${t.id}">${t.focus ? "הסר ממוקד" : "📌 למוקד"}</button>` : ""}<button data-edit="${t.id}">עריכה</button></div>` : ""}</div>`;
 }
 
@@ -949,13 +954,13 @@ async function enableBell() {
 const fdate = s => s ? s.slice(8, 10) + "." + s.slice(5, 7) + "." + s.slice(0, 4) : "";
 const nowTxt = () => { const d = new Date(); return fdate(isoD(d)) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes()); };
 const ST_FILL = { "בטיפול": "wip", "חסם": "bad", "הושלם": "ok" };
-const TASK_HEAD = ["בניין", "גזרה", "דירה / תת-גזרה", "משימה", "מקצוע", "אחראי", "סטטוס", "עדיפות", "יעד", "מוקד", "נוצרה", "עודכנה", "חסם מ-", "הושלמה", 'לו"ז', "הערות", "תמונות"];
+const TASK_HEAD = ["בניין", "גזרה", "דירה / תת-גזרה", "משימה", "מקצוע", "אחראי", "סטטוס", "עדיפות", "יעד", "מוקד", "נוספה", "נוספה ע״י", "עודכנה", "חסם מ-", "הושלמה", 'לו"ז', "הערות", "תמונות"];
 const planTxt = t => { const d = Array.isArray(t.days) ? t.days.map((v, i) => v ? DS6[i] : "").filter(Boolean) : []; return t.week && d.length ? `שבוע ${dmy(t.week)}: ${d.join(" ")}` : ""; };
 const byPlace = (a, b) => String(a.bld).localeCompare(String(b.bld)) || String(a.zone).localeCompare(String(b.zone), "he") || String(a.sub || "").localeCompare(String(b.sub || ""), "he", { numeric: true }) || rank(a) - rank(b);
 function taskSheet(name, title, L, sub = "") {
   L = L.slice().sort(byPlace);
-  return { name, title, sub: sub || `${L.length} משימות`, head: TASK_HEAD, printCols: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15], wide: 3, widths: [9, 14, 12, 46, 14, 14, 10, 9, 11, 6, 11, 11, 11, 11, 18, 40, 7],
-    rows: L.map(t => ["בצלאל " + t.bld, t.zone, subLabel(t.zone, t.sub), t.title, t.trade || "", nameOf(t.owner), t.status, t.priority || "", fdate(t.due), t.focus ? "📌" : "", fdate(t.created), fdate(t.updated), t.status === "חסם" ? fdate(t.blockedAt) : "", t.status === "הושלם" ? fdate(t.closedAt) : "", planTxt(t), t.notes || "", (t.photos || []).length || ""]),
+  return { name, title, sub: sub || `${L.length} משימות`, head: TASK_HEAD, printCols: [0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 11, 13, 16], wide: 3, widths: [9, 14, 12, 46, 14, 14, 10, 9, 11, 6, 15, 14, 11, 11, 11, 18, 40, 7],
+    rows: L.map(t => ["בצלאל " + t.bld, t.zone, subLabel(t.zone, t.sub), t.title, t.trade || "", nameOf(t.owner), t.status, t.priority || "", fdate(t.due), t.focus ? "📌" : "", fdate(t.created) + (realAt(t) ? " " + hhmm(t.at) : ""), t.createdBy ? nameOf(t.createdBy) : "", fdate(t.updated), t.status === "חסם" ? fdate(t.blockedAt) : "", t.status === "הושלם" ? fdate(t.closedAt) : "", planTxt(t), t.notes || "", (t.photos || []).length || ""]),
     fills: L.map(t => { const f = Array(TASK_HEAD.length).fill(null); f[6] = ST_FILL[t.status] || null; if (t.due && isOpen(t) && t.due < today()) f[8] = "bad"; return f; }) };
 }
 function zoneSummarySheet(keys) {
@@ -1082,7 +1087,7 @@ function editDlg(t, preset, fresh, onDone, planInit, onSubmit) {
   const [pb, pz] = (preset || myKeys[0]).split("|");
   t = t || { id: uid(), title: "", bld: pb, zone: pz, sub: F.sub && preset === F.zone ? F.sub : "", trade: F.tr && preset === F.zone ? F.tr : "", owner: ME.role === "mgr" ? "" : USER.email.toLowerCase(), priority: "רגילה", status: "פתוח", notes: "", due: "", focus: false, created: today(), closedAt: "", blockedAt: "" };
   const blds = [...new Set(myKeys.map(k => k.split("|")[0]))];
-  openDlg(`<h2>${isNew ? "משימה חדשה" : "עריכת משימה"}</h2>
+  openDlg(`<h2>${isNew ? "משימה חדשה" : "עריכת משימה"}</h2>${!isNew && addedTxt(t) ? `<p class="sub" style="margin-top:-6px">➕ ${esc(addedTxt(t))}${t.updatedBy && t.updated ? ` · עודכנה ${dmy(t.updated)} ע״י ${esc(nameOf(String(t.updatedBy).toLowerCase()))}` : ""}</p>` : ""}
   <div class="fld"><label>כותרת</label><input id="fT" value="${esc(t.title)}" placeholder="מה צריך לעשות"></div>
   <div class="row2"><div class="fld"><label>בניין</label><select id="fB" ${blds.length < 2 ? "disabled" : ""}>${blds.map(b => `<option value="${b}" ${t.bld === b ? "selected" : ""}>בצלאל ${b}</option>`).join("")}</select></div><div class="fld"><label>אזור</label><select id="fZ"></select></div></div>
   <div class="row2"><div class="fld" id="fSubW"><label>תת-גזרה</label><select id="fSub"></select></div><div class="fld"><label>מקצוע *</label><select id="fTr" required><option value="">— בחרו מקצוע —</option>${[...new Set([...tradesList(), ...(t.trade ? [t.trade] : [])])].map(x => `<option ${t.trade === x ? "selected" : ""}>${esc(x)}</option>`).join("")}</select></div></div>
